@@ -11,6 +11,15 @@ local function mod(keys)
   return mainMod .. " + " .. keys
 end
 
+-- Wrap a dispatcher so a failure (e.g. "Invalid monitor / monitor doesn't exist"
+-- when there is no window/monitor in that direction) is swallowed instead of
+-- popping a "Runtime error in lua" notification.
+local function safe(dispatcher)
+  return function()
+    pcall(hl.dispatch, dispatcher)
+  end
+end
+
 ---------------------
 ----   PROGRAMS  ----
 ---------------------
@@ -64,10 +73,10 @@ for dir, d in pairs(directions) do
   for _, key in ipairs(d.keys) do
     -- Focus
     hl.bind(mod(key),
-      d.focus and hl.dsp.layout(d.focus) or hl.dsp.focus({ direction = dir }))
+      safe(d.focus and hl.dsp.layout(d.focus) or hl.dsp.focus({ direction = dir })))
     -- Move (swap whole columns left/right, move a window up/down)
     hl.bind(mod("SHIFT + " .. key),
-      d.swap and hl.dsp.layout(d.swap) or hl.dsp.window.move({ direction = dir }))
+      safe(d.swap and hl.dsp.layout(d.swap) or hl.dsp.window.move({ direction = dir })))
     -- Resize
     hl.bind(mod("SHIFT + CTRL + " .. key),
       hl.dsp.window.resize({ relative = true, x = d.resize.x, y = d.resize.y }),
@@ -97,10 +106,36 @@ hl.bind(mod("SHIFT + equal"), hl.dsp.window.resize({ x = 0, y = 50, relative = t
 ---------------------
 -- Workspaces are pinned per monitor, so windows (not workspaces) move across.
 
-hl.bind(mod("Z"), hl.dsp.focus({ monitor = "l" }))
-hl.bind(mod("C"), hl.dsp.focus({ monitor = "r" }))
-hl.bind(mod("SHIFT + Z"), hl.dsp.window.move({ monitor = "l", follow = true }))
-hl.bind(mod("SHIFT + C"), hl.dsp.window.move({ monitor = "r", follow = true }))
+-- Is there another monitor to the left ("l") / right ("r") of the focused one?
+-- hl.dispatch reports "Invalid monitor" itself (pcall can't hide it), so this
+-- has to be checked *before* dispatching.
+local function has_monitor(dir)
+  local list = hl.get_monitors() or {}
+  if #list < 2 then return false end
+  local cur = hl.get_active_monitor()
+  if not cur then return false end
+  if cur.x == nil then return true end -- no geometry exposed: only the count check applies
+  for _, m in ipairs(list) do
+    if m.name ~= cur.name and m.x ~= nil then
+      if (dir == "l" and m.x < cur.x) or (dir == "r" and m.x > cur.x) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function if_monitor(dir, dispatcher)
+  return function()
+    if not has_monitor(dir) then return end
+    pcall(hl.dispatch, dispatcher)
+  end
+end
+
+hl.bind(mod("Z"), if_monitor("l", hl.dsp.focus({ monitor = "l" })))
+hl.bind(mod("C"), if_monitor("r", hl.dsp.focus({ monitor = "r" })))
+hl.bind(mod("SHIFT + Z"), if_monitor("l", hl.dsp.window.move({ monitor = "l", follow = true })))
+hl.bind(mod("SHIFT + C"), if_monitor("r", hl.dsp.window.move({ monitor = "r", follow = true })))
 
 ---------------------
 ----     MEDIA   ----
