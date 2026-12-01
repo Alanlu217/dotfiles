@@ -2,4 +2,4 @@
 
 command=$1
 shift
-$command $@ &>/dev/null & disown
+$command "$@" &>/dev/null & disown
