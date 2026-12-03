@@ -32,6 +32,18 @@ static int ignored(const scan_ctx *c, const char *name) {
 
 enum { KIND_NONE, KIND_FILE, KIND_DIR };
 
+#ifdef _WIN32
+/* MinGW has no lstat/S_ISLNK and its dirent has no d_type. Symlinks and
+ * junctions are not followed on Windows: reparse points are skipped. */
+#include <windows.h>
+static int kind_of(const struct dirent *e, const char *path) {
+  (void)e;
+  DWORD a = GetFileAttributesA(path);
+  if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT))
+    return KIND_NONE;
+  return (a & FILE_ATTRIBUTE_DIRECTORY) ? KIND_DIR : KIND_FILE;
+}
+#else
 static int kind_of(const struct dirent *e, const char *path) {
   struct stat st;
   int is_link = 0;
@@ -61,6 +73,7 @@ static int kind_of(const struct dirent *e, const char *path) {
   /* Symlink: keep it only when it points at a regular file (never recurse). */
   return (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? KIND_FILE : KIND_NONE;
 }
+#endif
 
 static void walk(scan_ctx *c, size_t dir_len, int depth) {
   if (depth > MAX_DEPTH || c->idx->truncated)
@@ -124,7 +137,7 @@ NV_API nv_index *nv_index_scan(const char *root, const char *ignore_dirs,
   c->max_files = max_files ? max_files : (size_t)-1;
 
   memcpy(c->path, root, rlen + 1);
-  while (rlen > 0 && c->path[rlen - 1] == '/')
+  while (rlen > 0 && (c->path[rlen - 1] == '/' || c->path[rlen - 1] == '\\'))
     c->path[--rlen] = '\0';
   c->root_len = rlen; /* "/" collapses to length 0 */
 

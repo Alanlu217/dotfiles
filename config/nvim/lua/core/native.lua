@@ -18,7 +18,8 @@ local M = {}
 local src_dir = vim.fs.joinpath(vim.fn.stdpath("config"), "native")
 local build_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "native")
 local loaded_dir = vim.fs.joinpath(build_dir, "loaded")
-local ext = (jit.os == "OSX") and "dylib" or "so"
+local is_win = jit.os == "Windows"
+local ext = is_win and "dll" or ((jit.os == "OSX") and "dylib" or "so")
 local lib_path = vim.fs.joinpath(build_dir, "libnvcore." .. ext)
 local header_path = vim.fs.joinpath(src_dir, "nvcore.h")
 
@@ -44,6 +45,7 @@ local state = {
 -- How to install GNU make and a C compiler, per platform. Order matters only
 -- for the "all platforms" listing.
 local installers = {
+  { id = "windows", name = "Windows", cmd = "winget install zig.zig (or a MinGW-w64 gcc/clang; no make needed)" },
   { id = "termux", name = "Termux (Android)", cmd = "pkg install make clang" },
   { id = "macos", name = "macOS", cmd = "xcode-select --install" },
   { id = "debian", name = "Debian / Ubuntu / Mint", cmd = "sudo apt install build-essential" },
@@ -82,6 +84,9 @@ end
 local function detect_platform()
   if vim.env.TERMUX_VERSION or (vim.env.PREFIX or ""):find("com.termux", 1, true) then
     return "termux"
+  end
+  if is_win then
+    return "windows"
   end
   if jit.os == "OSX" then
     return "macos"
@@ -145,6 +150,16 @@ end
 --- else cc, gcc or clang (the same order the Makefile uses).
 ---@return { make: string?, cc: string?, missing: string[] }
 function M.toolchain()
+  if is_win then
+    -- No make on Windows: the sources are compiled with one compiler invocation.
+    local names = { "zig", "gcc", "clang", "cc" }
+    local env_cc = (vim.env.CC or ""):match("%S+")
+    if env_cc then
+      table.insert(names, 1, env_cc)
+    end
+    local cc = first_executable(names)
+    return { make = nil, cc = cc, missing = cc and {} or { "a C compiler (zig, gcc or clang)" } }
+  end
   local make = first_executable(jit.os == "BSD" and { "gmake" } or { "make", "gmake" })
   local cc = first_executable(vim.list_extend({ (vim.env.CC or ""):match("%S+") or "cc" }, { "cc", "gcc", "clang" }))
   local missing = {}
@@ -172,9 +187,34 @@ end
 
 -- Build ----------------------------------------------------------------------
 
+--- Windows: compile every library source straight to the DLL (no make).
+---@return string[]
+local function win_cmd()
+  local cc = M.toolchain().cc or "zig"
+  local cmd = { cc }
+  if vim.fn.fnamemodify(cc, ":t:r"):lower() == "zig" then
+    table.insert(cmd, "cc")
+  end
+  vim.list_extend(cmd, { "-shared", "-O2", "-std=c11", "-D_DEFAULT_SOURCE", "-pthread", "-I", src_dir })
+  for name in vim.fs.dir(src_dir) do
+    if name:find("%.c$") and not name:find("^test_") then
+      table.insert(cmd, vim.fs.joinpath(src_dir, name))
+    end
+  end
+  vim.list_extend(cmd, { "-o", lib_path })
+  return cmd
+end
+
 ---@param targets string[]
 ---@return string[]
 local function make_cmd(targets)
+  if is_win then
+    vim.fn.mkdir(build_dir, "p")
+    if vim.tbl_contains(targets, "clean") then
+      vim.fn.delete(lib_path) -- the staged copy in loaded/ is what is mapped, not this file
+    end
+    return win_cmd()
+  end
   local cmd = { M.toolchain().make or "make", "-s", "-C", src_dir, "BUILD_DIR=" .. build_dir }
   return vim.list_extend(cmd, targets)
 end

@@ -1389,6 +1389,9 @@ static size_t read_file(const char *path, size_t max, unsigned char **buf, size_
 #ifdef O_NONBLOCK
   flags |= O_NONBLOCK; /* never hang on a fifo that replaced a file */
 #endif
+#ifdef O_BINARY
+  flags |= O_BINARY; /* Windows: no CRLF translation, st_size must match */
+#endif
   int fd = open(path, flags);
   if (fd < 0)
     return 0;

@@ -14,7 +14,9 @@
 #include <stdint.h>
 
 #define NV_ABI_VERSION 3
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_WIN32)
+#define NV_API __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
 #define NV_API __attribute__((visibility("default")))
 #else
 #define NV_API
