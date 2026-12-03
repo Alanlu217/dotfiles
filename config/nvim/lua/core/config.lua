@@ -69,6 +69,8 @@ M.defaults = {
   },
 
   terminal = {
+    default = "full",     -- :Term without an argument: "full" (this window) | "bottom" | "right" | "float"
+    remote = true,        -- `nvim file` inside a terminal opens the file here instead of nesting
     -- Fractions (0 < x < 1) of the editor, or absolute lines/columns (>= 1).
     bottom_height = 0.3,  -- <leader>x
     right_width = 0.5,    -- <leader>X

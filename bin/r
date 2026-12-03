@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+# ~/.local/bin/r  (chmod +x)
+import importlib.util
+import inspect
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+NAMES = ("tasks.py", ".tasks.py")  # first match wins in each directory
+
+
+def find_root(start: Path):
+    for d in (start, *start.parents):
+        for name in NAMES:
+            f = d / name
+            if f.is_file():
+                return d, f
+    return None
+
+
+def main():
+    invoked = Path.cwd()
+    found = find_root(invoked)
+    if found is None:
+        sys.exit(f"r: no {' or '.join(NAMES)} found")
+    root, taskfile = found
+
+    os.environ["INVOCATION_DIR"] = str(invoked)
+    os.chdir(root)
+    sys.path.insert(0, str(root))
+
+    spec = importlib.util.spec_from_file_location("tasks", taskfile)
+    mod = importlib.util.module_from_spec(spec)
+    mod.INVOCATION_DIR = invoked
+    spec.loader.exec_module(mod)
+
+    recipes = {
+        name: fn
+        for name, fn in inspect.getmembers(mod, inspect.isfunction)
+        if not name.startswith("_") and fn.__module__ == mod.__name__
+    }
+
+    if len(sys.argv) < 2:
+        for name, fn in recipes.items():
+            doc = (inspect.getdoc(fn) or "").splitlines()
+            print(f"{name.replace('_', '-'):<16}{doc[0] if doc else ''}")
+        return
+
+    name = sys.argv[1].replace("-", "_")
+    if name not in recipes:
+        sys.exit(f"r: unknown recipe '{sys.argv[1]}'")
+
+    try:
+        recipes[name](*sys.argv[2:])
+    except subprocess.CalledProcessError as e:
+        sys.exit(e.returncode)
+    except TypeError as e:
+        sys.exit(f"r: {e}")
+
+
+if __name__ == "__main__":
+    main()

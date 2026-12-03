@@ -79,3 +79,7 @@ set -gx PATH $PATH "$ZVM_INSTALL/"
 
 # uv
 fish_add_path "/home/aln/.local/bin"
+
+if set -q NVIM
+    fish_add_path --move --prepend --path ~/.local/share/nvim/shims
+end
