@@ -16,11 +16,36 @@ M.missing = {}
 
 local attach_handlers = {} ---@type (fun(client: vim.lsp.Client, buf: integer))[]
 
+--- Never use $HOME or / as a project root. A stray ~/.git (a dotfiles repo) would
+--- otherwise make a server index the whole home directory.
+---@param cfg vim.lsp.Config
+---@return vim.lsp.Config
+local function guard_root(cfg)
+  local markers = cfg.root_markers
+  if cfg.root_dir or type(markers) ~= "table" then
+    return cfg
+  end
+  local home = vim.fs.normalize(vim.uv.os_homedir() or "~")
+  -- root_dir takes precedence over root_markers, so the markers are only read here.
+  return vim.tbl_extend("force", cfg, {
+    root_dir = function(bufnr, on_dir)
+      local root = vim.fs.root(bufnr, markers)
+      if root then
+        root = vim.fs.normalize(root)
+        if root ~= home and root ~= "/" then
+          on_dir(root)
+        end
+      end
+    end,
+  })
+end
+
 --- Register server configs and enable the ones whose binary is installed.
 --- A server whose executable is not on PATH is skipped silently (see :LspInfo).
 ---@param servers table<string, vim.lsp.Config>
 function M.enable(servers)
   for name, cfg in pairs(servers) do
+    cfg = guard_root(cfg)
     vim.lsp.config(name, cfg)
 
     local ok, resolved = pcall(function()
@@ -60,6 +85,16 @@ function M.setup()
       if not client then
         return
       end
+      local max = config.get().lsp.max_bytes
+      if max and vim.api.nvim_buf_get_offset(ev.buf, vim.api.nvim_buf_line_count(ev.buf)) > max then
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(ev.buf) then
+            pcall(vim.lsp.buf_detach_client, ev.buf, client.id)
+          end
+        end)
+        util.notify(("LSP: %s skipped for this file (larger than %d KB)"):format(client.name, max / 1024))
+        return
+      end
       for _, fn in ipairs(attach_handlers) do
         fn(client, ev.buf)
       end
@@ -80,20 +115,68 @@ function M.setup()
     util.notify(table.concat(lines, "\n"))
   end, { desc = "Show LSP clients for this buffer and missing servers" })
 
-  vim.api.nvim_create_user_command("LspRestart", function()
+  --- Names of the servers attached to the current buffer, or the one given.
+  local function target_names(arg)
+    if arg and arg ~= "" then
+      return { arg }
+    end
     local names = {}
     for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
       names[#names + 1] = client.name
     end
+    return names
+  end
+
+  local function complete_names()
+    local all = vim.list_extend({}, M.enabled)
+    table.sort(all)
+    return all
+  end
+
+  vim.api.nvim_create_user_command("LspStart", function(o)
+    for _, name in ipairs(o.args ~= "" and { o.args } or M.enabled) do
+      vim.lsp.enable(name)
+    end
+  end, { nargs = "?", complete = complete_names, desc = "Enable language servers (all, or the one named)" })
+
+  vim.api.nvim_create_user_command("LspStop", function(o)
+    for _, name in ipairs(target_names(o.args)) do
+      vim.lsp.enable(name, false)
+    end
+  end, { nargs = "?", complete = complete_names, desc = "Stop the servers attached to this buffer (or the one named)" })
+
+  -- Restart without a fixed delay: wait (polling, never blocking) until the old
+  -- clients are really gone, force-stopping them after a while, then enable again.
+  vim.api.nvim_create_user_command("LspRestart", function(o)
+    local names = target_names(o.args)
     for _, name in ipairs(names) do
       vim.lsp.enable(name, false)
     end
-    vim.defer_fn(function()
-      for _, name in ipairs(names) do
-        vim.lsp.enable(name)
-      end
-    end, 300)
-  end, { desc = "Restart the LSP clients attached to this buffer" })
+    local waited, timer = 0, assert(vim.uv.new_timer())
+    timer:start(
+      50,
+      50,
+      vim.schedule_wrap(function()
+        waited = waited + 50
+        local alive = false
+        for _, name in ipairs(names) do
+          for _, client in ipairs(vim.lsp.get_clients({ name = name })) do
+            alive = true
+            if waited >= 2000 then
+              pcall(client.stop, client, true)
+            end
+          end
+        end
+        if not alive or waited >= 4000 then
+          timer:stop()
+          timer:close()
+          for _, name in ipairs(names) do
+            vim.lsp.enable(name)
+          end
+        end
+      end)
+    )
+  end, { nargs = "?", complete = complete_names, desc = "Restart the LSP clients attached to this buffer (or the one named)" })
 
   vim.api.nvim_create_user_command("LspLog", function()
     vim.cmd.edit(vim.lsp.log.get_filename())

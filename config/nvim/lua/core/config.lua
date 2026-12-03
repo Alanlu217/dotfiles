@@ -125,7 +125,8 @@ M.defaults = {
   format = {
     enabled = true,
     on_save = true,            -- starting value of vim.g.format_on_save (toggled with :FormatToggle)
-    timeout_ms = 1000,         -- per formatter; format-on-save blocks for at most this long
+    timeout_ms = 5000,         -- per formatter / language-server request; formatting is async, this only kills runaways
+    quit_wait_ms = 500,        -- ":wq" waits at most this long for a format that is still running
     lsp_fallback = "fallback", -- "fallback": LSP only when no formatter is available | "always" | "never"
     max_bytes = 1048576,       -- buffers larger than this are not formatted on save
   },
@@ -210,6 +211,7 @@ M.defaults = {
   },
 
   lsp = {
+    max_bytes = 1048576, -- language servers are detached from buffers larger than this (nil = never)
     -- Passed to vim.diagnostic.config().
     diagnostics = {
       severity_sort = true,

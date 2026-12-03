@@ -23,19 +23,28 @@
 -- extmarks stay where they are, and it is a single undo step. If a formatter
 -- fails or times out the buffer is left alone and the error is shown once.
 --
+-- Nothing here ever blocks the editor. Every format (external formatters and
+-- the LSP) runs asynchronously; a newer format of the same buffer cancels the
+-- one still running, and the result is dropped when the buffer was edited
+-- meanwhile. The LSP path asks one server (first by name) and skips servers
+-- that are still starting.
+--
 -- LSP: config.format.lsp_fallback is "fallback" (default: LSP formats only when
 -- no formatter is available for the filetype), "always" (LSP runs after the
 -- formatters) or "never".
 --
--- Format on save is synchronous (an async result would arrive after the write).
--- It is on by default; vim.g.format_on_save switches it globally, and
--- vim.b.format_on_save overrides that for one buffer.
+-- Format on save runs after the write (BufWritePost): the save is instant, the
+-- formatted text arrives a moment later and is written again only if it
+-- differs. ":wq" waits at most config.format.quit_wait_ms for a format that is
+-- still running. It is on by default; vim.g.format_on_save switches it
+-- globally, and vim.b.format_on_save overrides that for one buffer.
 --
---   :Format                      format the buffer (async); with a range, via LSP
+--   :Format                      format the buffer; with a range, via LSP
 --   :FormatToggle[!] [on|off|toggle|reset]   format on save; ! = this buffer only
 --   :FormatInfo                  formatters for this buffer and the toggle state
 --
---   require("core.format").format({ buf?, async?, timeout_ms?, quiet?, callback? })
+--   require("core.format").format({ buf?, timeout_ms?, quiet?, callback? })
+--   require("core.format").running(buf?)   is a format in flight?
 --   require("core.format").format_range(first, last)   LSP range formatting
 --   require("core.format").enabled(buf?) / .toggle(buf?) / .set(value, buf?)
 --
@@ -158,6 +167,8 @@ local function has_lsp(buf)
 end
 
 -- Running a formatter ---------------------------------------------------------------
+-- Everything here is asynchronous: nothing in this file waits on a process or a
+-- language server (the only wait is the bounded one at quit, see wait_pending).
 
 local VARS = { FILENAME = "filename", DIRNAME = "dirname", EXT = "ext" }
 
@@ -210,27 +221,54 @@ local function outcome(spec, res)
   return nil, msg ~= "" and msg or ("exit code " .. tostring(res.code))
 end
 
----@return string? out, string? err
-local function exec_sync(spec, ctx, input, timeout)
-  local cmd, opts = prepare(spec, ctx, input, timeout)
-  local ok, obj = pcall(vim.system, cmd, opts)
-  if not ok then
-    return nil, tostring(obj)
-  end
-  return outcome(spec, obj:wait())
-end
-
----@param cb fun(out: string?, err: string?)
+--- Start a formatter without waiting. Returns a function that kills it.
+--- The timeout is our own timer, not vim.system's: that one waits for the pipes to
+--- close, which a formatter's orphaned child process can hold open for a long time.
+---@param cb fun(out: string?, err: string?) called exactly once, from the main loop
+---@return fun() cancel
 local function exec_async(spec, ctx, input, timeout, cb)
   local cmd, opts = prepare(spec, ctx, input, timeout)
-  local ok, err = pcall(vim.system, cmd, opts, function(res)
+  local limit = opts.timeout
+  opts.timeout = nil
+
+  local finished = false
+  local timer = assert(vim.uv.new_timer())
+  local function finish(out, err)
+    if finished then
+      return
+    end
+    finished = true
+    timer:stop()
+    timer:close()
+    cb(out, err)
+  end
+
+  local ok, obj = pcall(vim.system, cmd, opts, function(res)
     local out, why = outcome(spec, res)
     vim.schedule(function()
-      cb(out, why)
+      finish(out, why)
     end)
   end)
   if not ok then
-    cb(nil, tostring(err))
+    vim.schedule(function()
+      finish(nil, tostring(obj))
+    end)
+    return function() end
+  end
+
+  timer:start(
+    limit,
+    0,
+    vim.schedule_wrap(function()
+      pcall(obj.kill, obj, 9)
+      finish(nil, "timed out")
+    end)
+  )
+  return function()
+    pcall(obj.kill, obj, 9)
+    vim.schedule(function()
+      finish(nil, "cancelled")
+    end)
   end
 end
 
@@ -241,7 +279,7 @@ local diff = (vim.text and vim.text.diff) or vim.diff
 --- Replace the buffer text by `out`, touching only the lines that differ.
 ---@param buf integer
 ---@param out string
----@return boolean ok, string? err
+---@return boolean ok, string? err, boolean? changed
 local function apply(buf, out)
   local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   if out:match("^%s*$") and table.concat(old, "\n"):match("%S") then
@@ -252,7 +290,7 @@ local function apply(buf, out)
   local a = table.concat(old, "\n") .. "\n"
   local b = table.concat(new, "\n") .. "\n"
   if a == b then
-    return true
+    return true, nil, false
   end
   local hunks = diff(a, b, { result_type = "indices", algorithm = "histogram" })
   for i = #hunks, 1, -1 do -- bottom to top: earlier line numbers stay valid
@@ -260,7 +298,7 @@ local function apply(buf, out)
     local first = count_a == 0 and start_a or start_a - 1 -- count 0: "after line start"
     vim.api.nvim_buf_set_lines(buf, first, first + count_a, false, vim.list_slice(new, start_b, start_b + count_b - 1))
   end
-  return true
+  return true, nil, true
 end
 
 local last_error = {} ---@type table<integer, string>
@@ -275,16 +313,136 @@ local function report(buf, msg)
   util.notify("format: " .. msg, vim.log.levels.ERROR)
 end
 
+-- LSP formatting (asynchronous, one server) ------------------------------------------
+
+--- Ask the first server that can format for edits and apply them if the buffer
+--- is still at `tick`. Servers that are still starting up report no
+--- capabilities yet and are therefore not asked.
+---@param buf integer
+---@param tick fun(): boolean true while the buffer is still the one we asked about
+---@param timeout integer
+---@param done fun(ok: boolean, changed: boolean?, err: string?)
+---@return fun() cancel
+local function lsp_format(buf, tick, timeout, done)
+  local clients = vim.lsp.get_clients({ bufnr = buf, method = "textDocument/formatting" })
+  table.sort(clients, function(x, y)
+    return x.name < y.name
+  end)
+  local client = clients[1]
+  if not client then
+    vim.schedule(function()
+      done(false, nil, "no language server can format")
+    end)
+    return function() end
+  end
+
+  local finished = false
+  local id ---@type integer?
+  local timer = assert(vim.uv.new_timer())
+
+  local function finish(...)
+    if finished then
+      return
+    end
+    finished = true
+    timer:stop()
+    timer:close()
+    done(...)
+  end
+
+  local function cancel()
+    if id then
+      pcall(client.cancel_request, client, id)
+    end
+    finish(false)
+  end
+
+  local params = vim.api.nvim_buf_call(buf, function()
+    return vim.lsp.util.make_formatting_params()
+  end)
+  local ok, rid = client:request("textDocument/formatting", params, function(err, result)
+    if finished then
+      return
+    end
+    if err then
+      return finish(false, nil, client.name .. ": " .. (err.message or "request failed"))
+    end
+    if not tick() then
+      return finish(false)
+    end
+    if not result or #result == 0 then
+      return finish(true, false)
+    end
+    local applied, why = pcall(vim.lsp.util.apply_text_edits, result, buf, client.offset_encoding)
+    if not applied then
+      return finish(false, nil, client.name .. ": " .. tostring(why))
+    end
+    finish(true, true)
+  end, buf)
+  if not ok then
+    vim.schedule(function()
+      finish(false, nil, client.name .. ": request failed")
+    end)
+    return function() end
+  end
+  id = rid
+
+  timer:start(
+    timeout,
+    0,
+    vim.schedule_wrap(function()
+      if finished then
+        return
+      end
+      if id then
+        pcall(client.cancel_request, client, id)
+      end
+      finish(false, nil, client.name .. ": timed out")
+    end)
+  )
+  return cancel
+end
+
+-- Jobs ---------------------------------------------------------------------------------
+
+---@class core.format.Job
+---@field tick integer changedtick the running step was started against
+---@field cancel? fun() stops whatever is running now
+
+local jobs = {} ---@type table<integer, core.format.Job> at most one per buffer
+
+---@param buf integer
+local function cancel_job(buf)
+  local job = jobs[buf]
+  if job then
+    jobs[buf] = nil
+    if job.cancel then
+      pcall(job.cancel)
+    end
+  end
+end
+
+--- Is a format running for `buf` (or, without an argument, for any buffer)?
+---@param buf? integer
+---@return boolean
+function M.running(buf)
+  if buf then
+    return jobs[buf] ~= nil
+  end
+  return next(jobs) ~= nil
+end
+
 -- Public API ------------------------------------------------------------------------
 
 ---@class core.format.Opts
 ---@field buf? integer
----@field async? boolean default false
----@field timeout_ms? integer
+---@field timeout_ms? integer per formatter / per language server request
 ---@field quiet? boolean no notice when there is nothing to format with
----@field callback? fun(ok: boolean)
+---@field callback? fun(ok: boolean, changed: boolean?) called once, when the format finished or was dropped
 
---- Format a buffer. Returns whether anything was (or, async, is being) run.
+--- Format a buffer without blocking. Returns whether a format was started. A
+--- newer call for the same buffer cancels the one still running; the result is
+--- dropped (callback ok = false) when the buffer was edited meanwhile.
 ---@param opts? core.format.Opts
 ---@return boolean
 function M.format(opts)
@@ -297,76 +455,69 @@ function M.format(opts)
   local timeout = opts.timeout_ms or cfg.timeout_ms
   local mode = lsp_mode()
 
-  local function lsp_format()
-    if not has_lsp(buf) then
-      return false
-    end
-    vim.lsp.buf.format({ bufnr = buf, async = opts.async or false, timeout_ms = timeout })
-    return true
-  end
-
   local list, ctx = M.resolve(buf)
-  if #list == 0 then
-    local ran = mode ~= "never" and lsp_format()
-    if not ran and not opts.quiet then
+  if #list == 0 and (mode == "never" or not has_lsp(buf)) then
+    if not opts.quiet then
       util.notify(("format: no formatter available for filetype '%s'"):format(vim.bo[buf].filetype))
     end
     if opts.callback then
-      opts.callback(ran)
+      opts.callback(false)
     end
-    return ran
+    return false
   end
 
-  local function finish(ok)
-    if ok then
-      last_error[buf] = nil
-      if mode == "always" and vim.api.nvim_buf_is_valid(buf) then
-        lsp_format()
+  cancel_job(buf)
+  local job = { tick = vim.api.nvim_buf_get_changedtick(buf) } ---@type core.format.Job
+  jobs[buf] = job
+
+  local function alive()
+    return jobs[buf] == job
+      and vim.api.nvim_buf_is_valid(buf)
+      and vim.api.nvim_buf_get_changedtick(buf) == job.tick
+  end
+
+  local function finish(ok, changed)
+    job.cancel = nil
+    if jobs[buf] == job then
+      jobs[buf] = nil
+      if ok then
+        last_error[buf] = nil
       end
     end
     if opts.callback then
-      opts.callback(ok)
+      opts.callback(ok, changed)
     end
   end
 
-  local input = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
-
-  if not opts.async then
-    local text = input
-    for _, f in ipairs(list) do
-      local out, err = exec_sync(f.spec, ctx, text, timeout)
-      if not out then
-        report(buf, ("%s: %s"):format(f.name, err))
-        finish(false)
-        return false
+  local function run_lsp(prior_changed)
+    job.cancel = lsp_format(buf, alive, timeout, function(ok, changed, err)
+      if err and alive() and not (opts.quiet and err:find("no language server", 1, true)) then
+        report(buf, err)
       end
-      text = out
-    end
-    local ok, err = apply(buf, text)
-    if not ok then
-      report(buf, err or "failed")
-    end
-    finish(ok)
-    return ok
+      finish(ok or prior_changed == true, (changed or prior_changed) and true or false)
+    end)
   end
 
-  -- Async: drop the result if the buffer was edited while the formatters ran.
-  local tick = vim.api.nvim_buf_get_changedtick(buf)
   local function step(i, text)
     local f = list[i]
     if not f then
-      if not vim.api.nvim_buf_is_valid(buf) or vim.api.nvim_buf_get_changedtick(buf) ~= tick then
+      if not alive() then
         return finish(false)
       end
-      local ok, err = apply(buf, text)
+      local ok, err, changed = apply(buf, text)
       if not ok then
         report(buf, err or "failed")
+        return finish(false)
       end
-      return finish(ok)
+      job.tick = vim.api.nvim_buf_get_changedtick(buf) -- our own edit is not "the user typed"
+      if mode == "always" and has_lsp(buf) then
+        return run_lsp(changed)
+      end
+      return finish(true, changed)
     end
-    exec_async(f.spec, ctx, text, timeout, function(out, err)
+    job.cancel = exec_async(f.spec, ctx, text, timeout, function(out, err)
       if not out then
-        if vim.api.nvim_buf_is_valid(buf) and vim.api.nvim_buf_get_changedtick(buf) == tick then
+        if alive() then
           report(buf, ("%s: %s"):format(f.name, err))
         end
         return finish(false)
@@ -374,8 +525,25 @@ function M.format(opts)
       step(i + 1, out)
     end)
   end
-  step(1, input)
+
+  if #list == 0 then
+    run_lsp(false)
+  else
+    step(1, table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n")
+  end
   return true
+end
+
+--- Wait (bounded) for running formats; only meant for the moment before quitting,
+--- when an unfinished format would otherwise be lost.
+---@param buf? integer
+local function wait_pending(buf)
+  if not M.running(buf) then
+    return
+  end
+  vim.wait(config.get().format.quit_wait_ms or 500, function()
+    return not M.running(buf)
+  end, 10)
 end
 
 --- Format lines first..last (1-based) through the LSP; external formatters
@@ -478,6 +646,8 @@ function M.info(buf)
   end
   lines[#lines + 1] = ("lsp fallback: %s (%s)"):format(lsp_mode(), #names > 0 and table.concat(names, ", ") or "no server can format")
 
+  lines[#lines + 1] = ("running now: %s"):format(jobs[buf] and "yes" or "no")
+
   local b = vim.b[buf].format_on_save
   lines[#lines + 1] = ("format on save: %s (global %s%s)"):format(
     M.enabled(buf) and "on" or "off",
@@ -501,6 +671,8 @@ local function guarded(fn)
   end
 end
 
+local writing = {} ---@type table<integer, true> buffers we are writing ourselves (after a format)
+
 function M.setup()
   local cfg = config.get().format
   if not cfg.enabled then
@@ -511,24 +683,63 @@ function M.setup()
   end
 
   local group = util.augroup("format")
-  vim.api.nvim_create_autocmd("BufWritePre", {
+
+  -- Format after the write, never before it: the save itself is instant, the
+  -- formatted text follows and is written again only if it differs and the
+  -- buffer was not edited in between.
+  vim.api.nvim_create_autocmd("BufWritePost", {
     group = group,
     callback = guarded(function(ev)
       local buf = ev.buf
-      if vim.bo[buf].buftype ~= "" or not M.enabled(buf) then
+      if writing[buf] or vim.bo[buf].buftype ~= "" or not M.enabled(buf) then
         return
+      end
+      if vim.fn.fnamemodify(ev.file, ":p") ~= vim.api.nvim_buf_get_name(buf) then
+        return -- ":w other-file" does not touch this buffer's file
       end
       local size = vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf))
       if size > config.get().format.max_bytes then
         return
       end
-      M.format({ buf = buf, quiet = true })
+      M.format({
+        buf = buf,
+        quiet = true,
+        callback = function(ok, changed)
+          if not (ok and changed and vim.api.nvim_buf_is_valid(buf)) then
+            return
+          end
+          writing[buf] = true
+          pcall(vim.api.nvim_buf_call, buf, function()
+            vim.cmd("silent! write")
+          end)
+          writing[buf] = nil
+        end,
+      })
     end),
   })
-  vim.api.nvim_create_autocmd("BufWipeout", {
+
+  -- ":wq" writes, then leaves: give the format that just started a moment to land.
+  vim.api.nvim_create_autocmd("QuitPre", {
+    group = group,
+    callback = guarded(function(ev)
+      if #vim.fn.win_findbuf(ev.buf) <= 1 then
+        wait_pending(ev.buf)
+      end
+    end),
+  })
+  vim.api.nvim_create_autocmd("VimLeavePre", {
+    group = group,
+    callback = guarded(function()
+      wait_pending()
+    end),
+  })
+
+  vim.api.nvim_create_autocmd({ "BufWipeout", "BufUnload" }, {
     group = group,
     callback = function(ev)
+      cancel_job(ev.buf)
       last_error[ev.buf] = nil
+      writing[ev.buf] = nil
     end,
   })
 
@@ -536,7 +747,7 @@ function M.setup()
     if o.range > 0 then
       M.format_range(o.line1, o.line2)
     else
-      M.format({ async = true })
+      M.format()
     end
   end, { range = true, desc = "Format the buffer (a range goes through the LSP)" })
 

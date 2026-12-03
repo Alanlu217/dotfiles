@@ -109,6 +109,35 @@ local function request_context(client, ctx)
   return { triggerKind = 1 }
 end
 
+--- Convert `list` into `items`, at most CHUNK entries per event-loop turn, then call `cb`.
+--- Stops silently (no `cb`) once `is_cancelled()` is true.
+---@param list table[]
+---@param defaults? table
+---@param client vim.lsp.Client
+---@param items table[]
+---@param is_cancelled fun(): boolean
+---@param cb fun()
+local CHUNK = 500
+local function convert_chunked(list, defaults, client, items, is_cancelled, cb)
+  local i, n = 1, #list
+  local function run()
+    if is_cancelled() then
+      return
+    end
+    local last = math.min(i + CHUNK - 1, n)
+    for j = i, last do
+      items[#items + 1] = convert(list[j], defaults, client)
+    end
+    i = last + 1
+    if i <= n then
+      vim.schedule(run)
+    else
+      cb()
+    end
+  end
+  run()
+end
+
 --- Ask every client. `cb` is called once, when all have answered.
 ---@param ctx table
 ---@param cb fun(items: table[], incomplete: boolean)
@@ -145,9 +174,12 @@ function M.fetch(ctx, cb)
           list, defaults = result.items or {}, result.itemDefaults
           incomplete = incomplete or result.isIncomplete == true
         end
-        for _, item in ipairs(list) do
-          items[#items + 1] = convert(item, defaults, client)
-        end
+        -- Servers can answer with thousands of items; converting them in one go
+        -- would stall the editor, so long lists are converted in slices.
+        convert_chunked(list, defaults, client, items, function()
+          return cancelled
+        end, done_one)
+        return
       end
       done_one()
     end, ctx.buf)

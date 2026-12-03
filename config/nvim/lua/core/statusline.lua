@@ -86,6 +86,24 @@ local function lsp_names(buf)
   return text
 end
 
+--- Progress of the attached servers ("indexing 42%"), or "" when they are idle. Not cached:
+--- it changes with every LspProgress event, which redraws the statusline.
+---@param buf integer
+---@return string
+local function lsp_progress(buf)
+  if not (vim.lsp and vim.lsp.status) then
+    return ""
+  end
+  local ok, text = pcall(vim.lsp.status)
+  if not ok or type(text) ~= "string" or text == "" then
+    return ""
+  end
+  if #vim.lsp.get_clients({ bufnr = buf }) == 0 then
+    return ""
+  end
+  return hl("CoreSlDim", esc(vim.trim(text:sub(1, 40))))
+end
+
 local git_cache = {} ---@type table<integer, { status: table, text: string }>
 
 --- "main ^1 +2 ~3 ?4", each count in its own colour; "" outside a repository.
@@ -152,7 +170,7 @@ local function build(win)
   local right = {}
   if current then
     local ft = vim.bo[buf].filetype
-    for _, item in ipairs({ git_section(buf), diagnostics(buf), lsp_names(buf), ft ~= "" and hl("CoreSlDim", esc(ft)) or "" }) do
+    for _, item in ipairs({ git_section(buf), diagnostics(buf), lsp_progress(buf), lsp_names(buf), ft ~= "" and hl("CoreSlDim", esc(ft)) or "" }) do
       if item ~= "" then
         right[#right + 1] = item
       end
@@ -236,7 +254,7 @@ function M.setup()
   vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_hl })
   -- Mode, diagnostics, LSP and git are only shown in the current window's statusline, so
   -- redrawing that one is enough (`redrawstatus!` would rebuild every window's).
-  vim.api.nvim_create_autocmd({ "DiagnosticChanged", "ModeChanged" }, {
+  vim.api.nvim_create_autocmd({ "DiagnosticChanged", "ModeChanged", "LspProgress" }, {
     group = group,
     callback = function()
       vim.cmd("redrawstatus")

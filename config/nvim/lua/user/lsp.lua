@@ -11,14 +11,21 @@ lsp.enable({
       Lua = {
         runtime = { version = "LuaJIT" },
         diagnostics = { globals = { "vim" } },
-        workspace = { checkThirdParty = false, library = { vim.env.VIMRUNTIME, "${3rd}/luv/library" } },
+        workspace = {
+          checkThirdParty = false,
+          library = { vim.env.VIMRUNTIME, "${3rd}/luv/library" },
+          -- Bound the initial scan so a big directory cannot keep the server busy for minutes.
+          maxPreload = 2000,
+          preloadFileSize = 200,
+        },
         telemetry = { enable = false },
       },
     },
   },
 
   clangd = {
-    cmd = { "clangd", "--background-index" },
+    -- -j and the in-memory PCH keep clangd from taking every core and a lot of disk.
+    cmd = { "clangd", "--background-index", "-j=2", "--pch-storage=memory" },
     filetypes = { "c", "cpp" },
     root_markers = { "compile_commands.json", ".clangd", "Makefile", ".git" },
   },
@@ -27,6 +34,9 @@ lsp.enable({
     cmd = { "rust-analyzer" },
     filetypes = { "rust" },
     root_markers = { "Cargo.toml", "rust-project.json" },
+    settings = {
+      ["rust-analyzer"] = { cachePriming = { numThreads = 2 } },
+    },
   },
 
   tinymist = {
@@ -38,7 +48,7 @@ lsp.enable({
   zls = {
     cmd = { "zls" },
     filetypes = { "zig" },
-    root_markers = { "build.zig", ".git" }
+    root_markers = { "build.zig", ".git" },
   },
 
   -- Python: ruff handles lint, fixes, formatting and import sorting; ty handles
@@ -77,7 +87,7 @@ lsp.enable({
           Base.load_path_expand("@v#.#"),
         ))
         server = LanguageServer.LanguageServerInstance(stdin, stdout, project_path, depot_path)
-        server.runlinter = true
+        server.runlinter = false # the linter is the slow part; set true to get lint diagnostics
         run(server)
       ]],
     },
@@ -87,6 +97,7 @@ lsp.enable({
 })
 
 vim.api.nvim_create_autocmd("FileType", {
+  group = vim.api.nvim_create_augroup("user_lsp_zig", { clear = true }),
   pattern = "zig",
   callback = function()
     vim.opt_local.iskeyword:remove("@-@")
@@ -105,7 +116,7 @@ lsp.on_attach(function(client, buf)
 
   map("gd", vim.lsp.buf.definition, "Go to definition")
   map("gD", vim.lsp.buf.declaration, "Go to declaration")
-  map("L", vim.diagnostic.open_float, "Line diagnostics")
+  map("<leader>ld", vim.diagnostic.open_float, "Line diagnostics")
 
   if client:supports_method("textDocument/inlayHint", buf) then
     map("<leader>lh", function()
