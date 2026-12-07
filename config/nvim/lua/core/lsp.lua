@@ -16,8 +16,15 @@ M.missing = {}
 
 local attach_handlers = {} ---@type (fun(client: vim.lsp.Client, buf: integer))[]
 
+--- Pick the workspace root for a buffer.
+---
 --- Never use $HOME or / as a project root. A stray ~/.git (a dotfiles repo) would
 --- otherwise make a server index the whole home directory.
+---
+--- When no usable marker is found the server still starts, so a loose file works
+--- ("single file mode"): the root falls back to the file's own directory, or to no
+--- root at all when that directory is $HOME or /. Set `single_file = false` on a
+--- server's config to require a real project instead.
 ---@param cfg vim.lsp.Config
 ---@return vim.lsp.Config
 local function guard_root(cfg)
@@ -25,19 +32,35 @@ local function guard_root(cfg)
   if cfg.root_dir or type(markers) ~= "table" then
     return cfg
   end
+  local single_file = cfg.single_file ~= false
   local home = vim.fs.normalize(vim.uv.os_homedir() or "~")
-  -- root_dir takes precedence over root_markers, so the markers are only read here.
-  return vim.tbl_extend("force", cfg, {
+
+  local function usable(dir)
+    dir = vim.fs.normalize(dir)
+    return dir ~= home and dir ~= "/"
+  end
+
+  cfg = vim.tbl_extend("force", cfg, {
+    -- root_dir takes precedence over root_markers, so the markers are only read here.
     root_dir = function(bufnr, on_dir)
       local root = vim.fs.root(bufnr, markers)
-      if root then
-        root = vim.fs.normalize(root)
-        if root ~= home and root ~= "/" then
-          on_dir(root)
-        end
+      if root and usable(root) then
+        return on_dir(root)
       end
+      if not single_file or vim.bo[bufnr].buftype ~= "" then
+        return
+      end
+      local name = vim.api.nvim_buf_get_name(bufnr)
+      -- Only real files: skip scratch buffers and URI-style names (oil://, fugitive://, ...).
+      if name == "" or name:find("^%w[%w+.-]*://") then
+        return
+      end
+      local dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(name, ":p")))
+      on_dir(dir and usable(dir) and dir or nil)
     end,
   })
+  cfg.single_file = nil -- ours, not part of vim.lsp.Config
+  return cfg
 end
 
 --- Register server configs and enable the ones whose binary is installed.
