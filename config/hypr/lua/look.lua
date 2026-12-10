@@ -38,6 +38,7 @@ hl.config({
     fullscreen_on_one_column = true,
     wrap_focus               = false, -- stop at the first/last column
     wrap_swapcol             = false,
+    explicit_column_widths   = "0.5, 1.0",
   },
 
   xwayland = {

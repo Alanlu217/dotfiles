@@ -49,7 +49,8 @@ hl.bind(mod("SHIFT + P"), hl.dsp.exec_cmd("~/dotfiles/scripts/idle now"))
 
 hl.bind(mod("SHIFT + Q"), hl.dsp.window.close())
 hl.bind(mod("V"), hl.dsp.window.float({ action = "toggle" }))
-hl.bind(mod("F"), hl.dsp.window.fullscreen())
+hl.bind(mod("F"), hl.dsp.layout("colresize +conf"))   -- cycle column width presets
+hl.bind(mod("SHIFT + F"), hl.dsp.window.fullscreen()) -- real fullscreen
 hl.bind(mod("ALT + F"), hl.dsp.window.fullscreen_state({ internal = 0, client = 2, action = "toggle" }))
 
 -- Mouse: drag to move, right-drag to resize
@@ -92,10 +93,9 @@ end
 hl.bind(mod("bracketleft"), hl.dsp.layout("consume_or_expel prev"))
 hl.bind(mod("bracketright"), hl.dsp.layout("consume_or_expel next"))
 
--- Column width: +/-5% of the screen, or reset to 50%
+-- Column width: +/-5% of the screen
 hl.bind(mod("minus"), hl.dsp.layout("colresize -0.05"), { repeating = true })
 hl.bind(mod("equal"), hl.dsp.layout("colresize +0.05"), { repeating = true })
-hl.bind(mod("R"), hl.dsp.layout("colresize 0.5"))
 
 -- Window height within a column
 hl.bind(mod("SHIFT + minus"), hl.dsp.window.resize({ x = 0, y = -50, relative = true }), { repeating = true })
