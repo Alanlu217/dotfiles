@@ -42,6 +42,7 @@
 --   :Format                      format the buffer; with a range, via LSP
 --   :FormatToggle[!] [on|off|toggle|reset]   format on save; ! = this buffer only
 --   :FormatInfo                  formatters for this buffer and the toggle state
+--   :FormatError                 full text of the last formatter error (failures show one line)
 --
 --   require("core.format").format({ buf?, timeout_ms?, quiet?, callback? })
 --   require("core.format").running(buf?)   is a format in flight?
@@ -293,7 +294,7 @@ local function apply(buf, out)
     return true, nil, false
   end
   local hunks = diff(a, b, { result_type = "indices", algorithm = "histogram" })
-  for i = #hunks, 1, -1 do -- bottom to top: earlier line numbers stay valid
+  for i = #hunks, 1, -1 do                                -- bottom to top: earlier line numbers stay valid
     local start_a, count_a, start_b, count_b = unpack(hunks[i])
     local first = count_a == 0 and start_a or start_a - 1 -- count 0: "after line start"
     vim.api.nvim_buf_set_lines(buf, first, first + count_a, false, vim.list_slice(new, start_b, start_b + count_b - 1))
@@ -302,7 +303,12 @@ local function apply(buf, out)
 end
 
 local last_error = {} ---@type table<integer, string>
+local last_full ---@type string? full text of the most recent failure (see :FormatError)
 
+--- Formatter errors (rustfmt's especially) are multi-line diagnostics. Echoing
+--- them as they are overflows the command line and raises "Press ENTER", which
+--- breaks the flow on every save while the code is mid-edit and unparsable. Show
+--- one line that fits; :FormatError has the rest.
 ---@param buf integer
 ---@param msg string
 local function report(buf, msg)
@@ -310,7 +316,30 @@ local function report(buf, msg)
     return -- the same failure on every save would only be noise
   end
   last_error[buf] = msg
-  util.notify("format: " .. msg, vim.log.levels.ERROR)
+  last_full = msg
+
+  local lines = vim.split(vim.trim(msg), "\n", { plain = true })
+  local first = lines[1] or ""
+  -- rustfmt: "error: expected expression" + "--> <stdin>:37:9": fold the location in.
+  for _, l in ipairs(lines) do
+    local loc = l:match("^%s*%-%->%s*(.+)$")
+    if loc then
+      first = first .. " (" .. loc:gsub("^<stdin>:", "") .. ")"
+      break
+    end
+  end
+  local text = "format: " .. first
+  local room = math.max(20, vim.o.columns - 14) -- ruler / showcmd share the line
+  if vim.fn.strdisplaywidth(text) > room then
+    text = vim.fn.strcharpart(text, 0, room - 1) .. "…"
+  end
+  if #lines > 1 then
+    text = text .. " [:FormatError]"
+    if vim.fn.strdisplaywidth(text) > vim.o.columns - 12 then
+      text = vim.fn.strcharpart(text, 0, vim.o.columns - 13) .. "…"
+    end
+  end
+  vim.api.nvim_echo({ { text, "WarningMsg" } }, true, {})
 end
 
 -- LSP formatting (asynchronous, one server) ------------------------------------------
@@ -472,8 +501,8 @@ function M.format(opts)
 
   local function alive()
     return jobs[buf] == job
-      and vim.api.nvim_buf_is_valid(buf)
-      and vim.api.nvim_buf_get_changedtick(buf) == job.tick
+        and vim.api.nvim_buf_is_valid(buf)
+        and vim.api.nvim_buf_get_changedtick(buf) == job.tick
   end
 
   local function finish(ok, changed)
@@ -644,7 +673,8 @@ function M.info(buf)
   for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf, method = "textDocument/formatting" })) do
     names[#names + 1] = c.name
   end
-  lines[#lines + 1] = ("lsp fallback: %s (%s)"):format(lsp_mode(), #names > 0 and table.concat(names, ", ") or "no server can format")
+  lines[#lines + 1] = ("lsp fallback: %s (%s)"):format(lsp_mode(),
+    #names > 0 and table.concat(names, ", ") or "no server can format")
 
   lines[#lines + 1] = ("running now: %s"):format(jobs[buf] and "yes" or "no")
 
@@ -794,6 +824,10 @@ function M.setup()
     end,
     desc = "Toggle format on save (! = this buffer only)",
   })
+
+  vim.api.nvim_create_user_command("FormatError", function()
+    util.notify(last_full and ("format:\n" .. last_full) or "format: no error recorded")
+  end, { desc = "Show the full text of the last formatter error" })
 
   vim.api.nvim_create_user_command("FormatInfo", function()
     util.notify(table.concat(M.info(vim.api.nvim_get_current_buf()), "\n"))
