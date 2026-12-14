@@ -13,27 +13,6 @@ format.setup_formatters({
     cmd = "clang-format",
     args = { "--assume-filename=$FILENAME" },
   },
-  rustfmt = {
-    cmd = "rustfmt",
-    -- Read from stdin, rustfmt cannot see Cargo.toml: take the edition from the
-    -- nearest one (2021 when there is none).
-    args = function(ctx)
-      local edition = "2021"
-      local manifest = vim.fs.find("Cargo.toml", { upward = true, path = ctx.dirname, type = "file" })[1]
-      if manifest then
-        local ok, lines = pcall(vim.fn.readfile, manifest)
-        for _, line in ipairs(ok and lines or {}) do
-          local e = line:match('^%s*edition%s*=%s*"(%d+)"')
-          if e then
-            edition = e
-            break
-          end
-        end
-      end
-      return { "--edition", edition }
-    end,
-  },
-  -- Import sorting first (exit 1 only means unfixable violations remain), then format.
   ruff_organize = {
     cmd = "ruff",
     args = { "check", "--select", "I", "--fix", "--quiet", "--stdin-filename", "$FILENAME", "-" },

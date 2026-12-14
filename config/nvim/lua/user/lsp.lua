@@ -33,7 +33,7 @@ lsp.enable({
   rust_analyzer = {
     cmd = { "rust-analyzer" },
     filetypes = { "rust" },
-    root_markers = { "Cargo.toml", "rust-project.json", ".git" },
+    root_markers = { "Cargo.toml", "rust-project.json", ".rust-project.json", ".git" },
     settings = {
       ["rust-analyzer"] = { cachePriming = { numThreads = 2 } },
     },
