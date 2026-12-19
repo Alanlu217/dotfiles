@@ -25,6 +25,23 @@ local header_path = vim.fs.joinpath(src_dir, "nvcore.h")
 
 M.paths = { src = src_dir, build = build_dir, lib = lib_path }
 
+-- Pointers are passed between threads and kept in Lua as decimal STRINGS of their 64-bit
+-- value, never as Lua numbers: a double has 53 bits of mantissa, but on Android arm64 heap
+-- pointers carry a tag in the top byte (0xb4...), so tonumber(uintptr_t) rounds the address
+-- and the round trip hands C a wrong pointer. (Workers define the same helpers inline.)
+---@param p ffi.cdata*
+---@return string
+local function addr_str(p)
+  return (tostring(ffi.cast("uint64_t", p)):gsub("ULL$", ""))
+end
+
+---@param s string
+---@param ctype string
+---@return ffi.cdata*
+local function addr_ptr(s, ctype)
+  return ffi.cast(ctype, ffi.cast("uintptr_t", loadstring("return " .. s .. "ULL")()))
+end
+
 -- Every library ever loaded in this process. Kept in _G so it survives
 -- :ReloadConfig: an old library must never be dlclose'd while indices created
 -- from it may still be alive.
@@ -474,6 +491,12 @@ end
 local function worker(op, id, libpath, cdef, a, b, c, d, e)
   local ok, r1, r2, r3 = pcall(function()
     local ffi = require("ffi")
+    local function addr_str(p)
+      return (tostring(ffi.cast("uint64_t", p)):gsub("ULL$", ""))
+    end
+    local function addr_ptr(s, ctype)
+      return ffi.cast(ctype, ffi.cast("uintptr_t", loadstring("return " .. s .. "ULL")()))
+    end
     -- The thread's Lua state outlives the job: declare and load once per staged library
     -- (the path changes with every rebuild) instead of on every keystroke.
     local cache = package.loaded["nvcore.worker"]
@@ -493,16 +516,16 @@ local function worker(op, id, libpath, cdef, a, b, c, d, e)
     if op == "scan" then -- a=root b=ignore csv c=hidden d=max_files
       local ptr = lib.nv_index_scan(a, b, c, d)
       if ptr == nil then
-        return 0, 0, false
+        return "0", 0, false
       end
-      return tonumber(ffi.cast("uintptr_t", ptr)), tonumber(lib.nv_index_count(ptr)), lib.nv_index_truncated(ptr) ~= 0
+      return addr_str(ptr), tonumber(lib.nv_index_count(ptr)), lib.nv_index_truncated(ptr) ~= 0
     end
 
     -- (uv work functions receive at most 9 arguments in total, hence the packed numbers)
     if op == "grep" then -- a=index address b=root c=pattern d=cancel address e="limit,max_file_bytes,max_text,flags"
       local limit, max_file, max_text, flags = e:match("^(%d+),(%d+),(%d+),(%d+)$")
-      local idx = ffi.cast("nv_index *", ffi.cast("uintptr_t", a))
-      local cancel = ffi.cast("nv_cancel *", ffi.cast("uintptr_t", d))
+      local idx = addr_ptr(a, "nv_index *")
+      local cancel = addr_ptr(d, "nv_cancel *")
       local res = lib.nv_grep_run(idx, b, c, tonumber(flags), tonumber(limit), tonumber(max_file), tonumber(max_text), cancel)
       if res == nil then
         return 0, "", 0
@@ -522,7 +545,7 @@ local function worker(op, id, libpath, cdef, a, b, c, d, e)
     end
 
     -- "filter": a=index address b=query c=limit
-    local ptr = ffi.cast("nv_index *", ffi.cast("uintptr_t", a))
+    local ptr = addr_ptr(a, "nv_index *")
     local out = ffi.new("uint32_t[?]", c)
     local n = tonumber(lib.nv_index_filter(ptr, b, out, c))
     local items = {}
@@ -564,7 +587,7 @@ end
 
 ---@class core.native.Index
 ---@field private ptr ffi.cdata*
----@field private addr integer
+---@field private addr string decimal address, see addr_str
 ---@field private lib table
 local Index = {}
 Index.__index = Index
@@ -579,7 +602,7 @@ local function wrap(lib, ptr)
   return setmetatable({
     lib = lib,
     ptr = ffi.gc(ptr, lib.nv_index_free),
-    addr = tonumber(ffi.cast("uintptr_t", ptr)),
+    addr = addr_str(ptr),
   }, Index)
 end
 
@@ -630,7 +653,7 @@ function Index:grep_async(pattern, opts, cb)
   local lib = self.lib
   local raw = lib.nv_cancel_new()
   local token = raw ~= nil and ffi.gc(raw, lib.nv_cancel_free) or nil
-  local token_addr = token and tonumber(ffi.cast("uintptr_t", token)) or 0
+  local token_addr = token and addr_str(token) or "0"
   local keep_alive = self -- the index must outlive the worker's read of it
 
   dispatch("grep", function(ok, n, joined, status)
@@ -676,10 +699,10 @@ local function scan_walk(root, opts, cb)
   dispatch("scan", function(ok, addr)
     if not ok then
       cb(nil, addr)
-    elseif addr == 0 then
+    elseif addr == "0" then
       cb(nil, "allocation failed")
     else
-      cb(wrap(lib, ffi.cast("nv_index *", ffi.cast("uintptr_t", addr))))
+      cb(wrap(lib, addr_ptr(addr, "nv_index *")))
     end
   end, root, table.concat(opts.ignore, ","), opts.hidden and 1 or 0, opts.max_files)
 end
