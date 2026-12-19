@@ -47,7 +47,8 @@ static int kind_of(const struct dirent *e, const char *path) {
 static int kind_of(const struct dirent *e, const char *path) {
   struct stat st;
   int is_link = 0;
-#ifdef DT_UNKNOWN /* d_type is an extension; without it every entry is lstat'ed */
+#ifdef DT_UNKNOWN /* d_type is an extension; without it every entry is         \
+                     lstat'ed */
   switch (e->d_type) {
   case DT_REG:
     return KIND_FILE;
@@ -90,8 +91,6 @@ static void walk(scan_ctx *c, size_t dir_len, int depth) {
       continue;
     if (name[0] == '.' && !c->hidden)
       continue;
-    if (ignored(c, name))
-      continue;
 
     size_t nlen = strlen(name);
     if (dir_len + 1 + nlen + 1 > sizeof c->path)
@@ -99,7 +98,12 @@ static void walk(scan_ctx *c, size_t dir_len, int depth) {
     c->path[dir_len] = '/';
     memcpy(c->path + dir_len + 1, name, nlen + 1);
 
-    switch (kind_of(e, c->path)) {
+    int kind = kind_of(e, c->path);
+    /* The ignore list names directories: a plain file called "target" or
+     * "build" is still a file worth finding. */
+    if (kind == KIND_DIR && ignored(c, name))
+      continue;
+    switch (kind) {
     case KIND_DIR:
       walk(c, dir_len + 1 + nlen, depth + 1);
       break;

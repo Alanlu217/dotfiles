@@ -317,15 +317,26 @@ local function stage()
   local name = ("libnvcore-%d-%d-%d.%s"):format(st.mtime.sec, st.mtime.nsec, st.size, ext)
   local path = vim.fs.joinpath(loaded_dir, name)
   if not uv.fs_stat(path) then
-    local ok, err = uv.fs_copyfile(lib_path, path)
+    -- Copy to a private name, then rename: another Neovim sharing this data dir must never
+    -- dlopen a half-written file (the name only appears once the copy is complete).
+    local tmp = ("%s.%d.tmp"):format(path, uv.os_getpid())
+    local ok, err = uv.fs_copyfile(lib_path, tmp)
     if not ok then
+      uv.fs_unlink(tmp)
       return nil, "cannot stage library: " .. tostring(err)
+    end
+    local renamed, rename_err = uv.fs_rename(tmp, path)
+    if not renamed then
+      uv.fs_unlink(tmp)
+      if not uv.fs_stat(path) then
+        return nil, "cannot stage library: " .. tostring(rename_err)
+      end
     end
   end
 
   -- Prune older staged copies (unlinking a mapped file is safe on Unix).
   for fname in vim.fs.dir(loaded_dir) do
-    if fname ~= name and fname:find("^libnvcore%-") then
+    if fname ~= name and fname:find("^libnvcore%-") and not fname:find("%.tmp$") then
       uv.fs_unlink(vim.fs.joinpath(loaded_dir, fname))
     end
   end
@@ -579,8 +590,15 @@ local function dispatch(op, cb, ...)
       end)
     )
   next_id = next_id + 1
-  jobs[next_id] = cb
-  work:queue(op, next_id, state.libpath, state.cdef, ...)
+  local id = next_id
+  jobs[id] = cb
+  local queued, queue_err = work:queue(op, id, state.libpath, state.cdef, ...)
+  if not queued then
+    jobs[id] = nil
+    vim.schedule(function()
+      cb(false, tostring(queue_err or "cannot queue native job"))
+    end)
+  end
 end
 
 -- Index ----------------------------------------------------------------------
