@@ -94,6 +94,14 @@ local function layout(cfg, pcfg)
   return prompt, list, preview
 end
 
+---@class core.picker.Control
+---@field query fun(): string current prompt text
+---@field set_matcher fun(matcher: core.Matcher) swap the list being searched; the old matcher is disposed
+
+---@class core.picker.Action
+---@field keys string[] prompt keys (insert and normal mode)
+---@field fn fun(ctl: core.picker.Control)
+
 ---@class core.picker.Spec
 ---@field title string
 ---@field id? string source id for `picker.preview.sources` overrides (files, grep, ...)
@@ -101,6 +109,7 @@ end
 ---@field on_select fun(item: string, action: "edit"|"split"|"vsplit"|"tabedit")
 ---@field on_cancel? fun()
 ---@field prompt? string
+---@field actions? core.picker.Action[] extra prompt keys a source handles itself
 ---@field preview? false|fun(item: string, query: string): core.picker.PreviewTarget? what to show for the selected item (`query` is the one that produced the list); no preview pane without it
 
 ---@param spec core.picker.Spec
@@ -388,6 +397,30 @@ function M.open(spec)
     { keys.preview_down or {}, function() if previewer then previewer.page(1) end end },
     { keys.preview_up or {}, function() if previewer then previewer.page(-1) end end },
   }
+  -- Source-specific keys. `ctl.set_matcher` swaps the list in place (same prompt, same windows).
+  local ctl = {
+    query = query,
+    set_matcher = function(new)
+      if closed or new == matcher then
+        return
+      end
+      local old = matcher
+      if old.cancel then
+        old.cancel() -- a running answer from the old list is stale
+      end
+      matcher = new
+      if old.dispose then
+        old.dispose()
+      end
+      if new.subscribe then
+        new.subscribe(request)
+      end
+      request()
+    end,
+  }
+  for _, action in ipairs(spec.actions or {}) do
+    bindings[#bindings + 1] = { action.keys, function() action.fn(ctl) end }
+  end
   -- The preview can't be focused, so wheel events are caught here and routed by
   -- pointer position. Anywhere else the key keeps its default behaviour.
   local wheel_keys = { up = "<ScrollWheelUp>", down = "<ScrollWheelDown>", left = "<ScrollWheelLeft>", right = "<ScrollWheelRight>" }

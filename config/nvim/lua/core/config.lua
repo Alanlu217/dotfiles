@@ -41,6 +41,16 @@ M.defaults = {
         -- keymaps = false,
       },
     },
+    -- Keymap picker (<leader>k).
+    keymaps = {
+      builtin = false,        -- start with Neovim's built-in commands listed (toggle inside the picker)
+      toggle = { "<C-b>" },   -- prompt key that shows / hides the built-in commands
+      -- Extra entries always listed (tagged [custom]), e.g. text objects or sequences that
+      -- aren't mappings. `mode` is a string of mode letters; `run` (keys or a function) is what
+      -- <CR> does, default: type `lhs`.
+      --   { mode = "n", lhs = "gd", desc = "Go to definition" },
+      custom = {},
+    },
     keys = {
       next = { "<C-n>", "<Down>", "<C-j>" },
       prev = { "<C-p>", "<Up>", "<C-k>" },

@@ -2,7 +2,7 @@
 --   require("core.picker").files() / .buffers() / .recent() / .help() / .grep()
 --   require("core.picker").symbols() / .workspace_symbols()   -- LSP
 --   require("core.picker").diagnostics() / .buffer_diagnostics()
---   require("core.picker").keymaps()
+--   require("core.picker").keymaps({ builtin? })
 --   require("core.picker").open({ title, matcher, on_select, on_cancel? })
 --   require("core.picker").select(items, opts, on_choice)   -- vim.ui.select
 --   :Pick files|buffers|recent|help|grep|symbols|workspace_symbols|diagnostics|buffer_diagnostics|keymaps
@@ -56,9 +56,11 @@ function M.buffer_diagnostics()
   require("core.picker.diagnostics").open({ buffer = true })
 end
 
---- Every keymap that applies to the current buffer.
-function M.keymaps()
-  require("core.picker.keymaps").open()
+--- Every keymap that applies to the current buffer, plus the custom set; <C-b> in the picker
+--- adds Neovim's built-in commands. `builtin` sets that toggle up front (it is kept between opens).
+---@param opts? { builtin?: boolean }
+function M.keymaps(opts)
+  require("core.picker.keymaps").open(opts)
 end
 
 ---@param items string[] one entry per line, no newlines inside
