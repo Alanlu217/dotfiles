@@ -17,16 +17,22 @@ opt.breakindent = true
 opt.shortmess:append("I")
 opt.mouse = "a"
 opt.winborder = "solid"
+opt.pumborder = "solid" -- completion menu matches the floats
 
 -- Behaviour
 opt.timeoutlen = 400
 opt.confirm = true
+opt.foldlevelstart = 99 -- start with every fold open
 opt.undofile = true
 opt.inccommand = "split"
 opt.scrollback = 100000
 
--- Completion (see lua/core/completion): native menu, nothing inserted until accepted.
-opt.completeopt = { "menu", "menuone", "noinsert", "popup" }
+-- Completion (see lua/core/completion.lua): Neovim's own menu while typing. Sources: current
+-- buffer, other windows, other loaded buffers, then the language server (omnifunc).
+-- Nothing is selected until you move or press <Tab>; matches are fuzzy-ranked.
+opt.autocomplete = true
+opt.complete = { ".", "w", "b", "o" }
+opt.completeopt = { "menu", "menuone", "noselect", "popup", "fuzzy" }
 opt.pumheight = 10
 opt.shortmess:append("c") -- no "match 1 of N" / "-- Complete --" messages while typing
 

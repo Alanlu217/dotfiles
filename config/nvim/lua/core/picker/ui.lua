@@ -43,12 +43,11 @@ end
 ---@return table prompt, table list, table? preview
 local function layout(cfg, pcfg)
   local with_preview = pcfg ~= nil
-  local border = cfg.border
+  local border = util.border(cfg.border)
   local edge = border == "none" and 0 or 1
   local solid = border == "solid"
 
-  local status = vim.o.laststatus > 0 and 1 or 0
-  local ui_height = vim.o.lines - vim.o.cmdheight - status
+  local ui_height = util.text_bottom()
   local width = math.max(20, math.floor(vim.o.columns * (with_preview and pcfg.picker_width or cfg.width)))
   local height = math.max(6, math.floor(ui_height * cfg.height))
   local top = ui_height - height
@@ -212,7 +211,7 @@ function M.open(spec)
   end
 
   local function update_title()
-    if cfg.border == "none" then
+    if util.border(cfg.border) == "none" then
       return
     end
     local count = ("%d/%d%s"):format(#results, matcher.count(), matcher.truncated and "+" or "")

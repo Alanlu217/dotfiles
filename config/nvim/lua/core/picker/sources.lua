@@ -19,7 +19,12 @@ function M.files(opts)
   ui.open({
     title = "Files",
     id = "files",
-    matcher = matcher.from_scan(root, { ignore = cfg.ignore, hidden = cfg.hidden, max_files = cfg.max_files }),
+    matcher = matcher.from_scan(root, {
+      ignore = cfg.ignore,
+      hidden = cfg.hidden,
+      max_files = cfg.max_files,
+      respect_ignore = cfg.respect_ignore,
+    }),
     on_select = function(item, action)
       open_file(vim.fs.joinpath(root, item), action)
     end,

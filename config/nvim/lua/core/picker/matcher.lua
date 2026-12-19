@@ -1,9 +1,10 @@
 -- A matcher ranks a fixed set of strings against a query, asynchronously.
--- Backend is the native index when available, otherwise a pure-Lua fallback.
+-- Ranking is vim.fn.matchfuzzypos run in slices, so typing never blocks; file lists
+-- come from `rg --files` (a Lua directory walk when rg is missing).
 -- Matchers are created immediately and become usable later: while `loading`
 -- is true, count() is 0 and filter() yields nothing; subscribers are notified
 -- once loading finishes.
-local native = require("core.native")
+local util = require("core.util")
 
 local M = {}
 
@@ -47,32 +48,71 @@ local function new()
   return m
 end
 
----@param m core.Matcher
----@param idx core.native.Index
-local function use_index(m, idx)
-  m.count = function()
-    return idx:count()
-  end
-  m.filter = function(query, limit, cb)
-    idx:filter_async(query, limit, cb)
-  end
-  m.truncated = idx:truncated()
-end
+local SLICE = 20000 -- items ranked per event-loop turn
 
---- Fallback: synchronous matchfuzzy, fine for modest lists.
+--- Fuzzy ranking of `items`. matchfuzzypos is called on slices, yielding to the editor between
+--- them; every slice's matches carry their scores, so slices merge exactly. Typing more of the
+--- same query only has to look through the previous matches (a fuzzy match of "foo" is also a
+--- match of "fo"), which turns most keystrokes into a search of a short list.
 ---@param m core.Matcher
 ---@param items string[]
 ---@param truncated? boolean
 local function use_list(m, items, truncated)
+  local run = 0
+  local prev ---@type { query: string, matches: string[] }?
+
   m.count = function()
     return #items
   end
+  m.cancel = function()
+    run = run + 1
+  end
   m.filter = function(query, limit, cb)
+    run = run + 1
+    local id = run
     if query == "" then
+      prev = nil
       cb(vim.list_slice(items, 1, limit))
-    else
-      cb(vim.fn.matchfuzzy(items, query, { limit = limit }))
+      return
     end
+
+    local pool = items
+    if prev and query:sub(1, #prev.query) == prev.query then
+      pool = prev.matches
+    end
+
+    local found, i = {}, 1 -- found[k] = { string, score, original order }
+    local function step()
+      if id ~= run or m.disposed then
+        cb({}) -- stale: the picker asks again for the newer query
+        return
+      end
+      local last = math.min(i + SLICE - 1, #pool)
+      local chunk = i == 1 and last == #pool and pool or vim.list_slice(pool, i, last)
+      local res = vim.fn.matchfuzzypos(chunk, query)
+      local strs, scores = res[1], res[3]
+      for k = 1, #strs do
+        found[#found + 1] = { strs[k], scores[k], #found }
+      end
+      i = last + 1
+      if i <= #pool then
+        vim.schedule(step)
+        return
+      end
+      table.sort(found, function(a, b)
+        if a[2] ~= b[2] then
+          return a[2] > b[2]
+        end
+        return a[3] < b[3]
+      end)
+      local matches = {}
+      for k, f in ipairs(found) do
+        matches[k] = f[1]
+      end
+      prev = { query = query, matches = matches }
+      cb(vim.list_slice(matches, 1, limit))
+    end
+    step()
   end
   m.truncated = truncated or false
 end
@@ -152,30 +192,39 @@ end
 --- `m` only needs a `disposed` field.
 M.lua_scan = lua_scan
 
----@param items string[] items must not contain newlines
+---@param items string[]
 ---@return core.Matcher
 function M.from_list(items)
   local m = new()
-  native.ready(function(lib, err)
+  vim.schedule(function()
     if m.disposed then
       return
     end
-    local idx = lib and native.from_list(items)
-    if idx then
-      use_index(m, idx)
-    else
-      if not lib then
-        native.warn_unavailable(err)
-      end
-      use_list(m, items)
-    end
+    use_list(m, items)
     m.finish()
   end)
   return m
 end
 
 ---@param root string
----@param opts { ignore: string[], hidden: boolean, max_files: integer }
+---@param opts { ignore: string[], hidden: boolean, max_files: integer, respect_ignore?: boolean }
+---@return string[] args for `rg --files`
+function M.rg_args(opts)
+  local args = { "rg", "--no-config", "--color=never", "--null" }
+  if opts.hidden then
+    args[#args + 1] = "--hidden"
+  end
+  if opts.respect_ignore == false then
+    args[#args + 1] = "--no-ignore"
+  end
+  for _, name in ipairs(opts.ignore or {}) do
+    args[#args + 1] = "--glob=!" .. name
+  end
+  return args
+end
+
+---@param root string
+---@param opts { ignore: string[], hidden: boolean, max_files: integer, respect_ignore?: boolean }
 ---@return core.Matcher
 function M.from_scan(root, opts)
   local m = new()
@@ -190,26 +239,44 @@ function M.from_scan(root, opts)
     end)
   end
 
-  native.ready(function(lib, err)
+  if vim.fn.executable("rg") == 0 then
+    util.notify("ripgrep (rg) not found: listing files with a slower Lua walk", vim.log.levels.WARN)
+    vim.schedule(fallback)
+    return m
+  end
+
+  local args = M.rg_args(opts)
+  args[#args + 1] = "--files"
+  local chunks = {}
+  local ok = pcall(vim.system, args, {
+    cwd = root,
+    text = false,
+    stdout = function(_, data)
+      if data then
+        chunks[#chunks + 1] = data
+      end
+    end,
+  }, vim.schedule_wrap(function(res)
     if m.disposed then
       return
     end
-    if not lib then
-      native.warn_unavailable(err)
+    -- rg exits 1 when it found no files, 2 on errors (it still prints what it could read).
+    local out = table.concat(chunks)
+    if res.code ~= 0 and res.code ~= 1 and out == "" then
       return fallback()
     end
-    native.scan_async(root, opts, function(idx, scan_err)
-      if m.disposed then
-        return
-      end
-      if not idx then
-        native.warn_unavailable(scan_err)
-        return fallback()
-      end
-      use_index(m, idx)
-      m.finish()
-    end)
-  end)
+    local items = vim.split(out, "\0", { plain = true, trimempty = true })
+    local truncated = #items > opts.max_files
+    if truncated then
+      items = vim.list_slice(items, 1, opts.max_files)
+    end
+    table.sort(items)
+    use_list(m, items, truncated)
+    m.finish()
+  end))
+  if not ok then
+    vim.schedule(fallback)
+  end
   return m
 end
 

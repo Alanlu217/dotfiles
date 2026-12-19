@@ -64,7 +64,7 @@ function M.open(where)
   if where == "right" then
     vim.cmd(("botright vertical %dnew"):format(size(cfg.right_width, vim.o.columns)))
   elseif where == "bottom" then
-    local rows = vim.o.lines - vim.o.cmdheight
+    local rows = util.area().height
     vim.cmd(("botright %dnew"):format(size(cfg.bottom_height, rows)))
   end
   vim.cmd.terminal()
@@ -187,17 +187,17 @@ end
 
 local function float_config()
   local cfg = config.get().terminal.float
-  local ui_height = vim.o.lines - vim.o.cmdheight
+  local area = util.area()
   local width = math.floor(vim.o.columns * cfg.width)
-  local height = math.floor(ui_height * cfg.height)
+  local height = math.floor(area.height * cfg.height)
   return {
     relative = "editor",
     style = "minimal",
-    border = cfg.border,
+    border = util.border(cfg.border),
     width = width,
     height = height,
     col = math.floor((vim.o.columns - width) / 2),
-    row = math.floor((ui_height - height) / 2),
+    row = area.top + math.floor((area.height - height) / 2),
   }
 end
 

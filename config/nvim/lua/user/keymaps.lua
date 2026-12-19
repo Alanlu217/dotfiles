@@ -43,29 +43,26 @@ map({ "n", "v" }, "<leader>P", [["+P]], { desc = "Paste before from system clipb
 map("t", "<Esc><Esc>", [[<C-\><C-n>]], { desc = "Exit terminal mode" })
 map("n", "<leader>x", function() require("core.terminal").open("bottom") end, { desc = "Terminal (bottom)" })
 map("n", "<leader>X", function() require("core.terminal").open("right") end, { desc = "Terminal (right)" })
--- Note: mapping <C-\> means a typed <C-\><C-n> no longer works; use <Esc><Esc>.
-map({ "n", "i", "t", "v" }, "<C-\\>", function() require("core.terminal").toggle_float() end, { desc = "Terminal (floating)" })
+-- <C-/> (most terminals send it as <C-_>). <C-\> stays free for Neovim's own <C-\><C-n> / <C-\><C-o>.
+local function toggle_float() require("core.terminal").toggle_float() end
+map({ "n", "i", "t", "v" }, "<C-/>", toggle_float, { desc = "Terminal (floating)" })
+map({ "n", "i", "t", "v" }, "<C-_>", toggle_float, { desc = "Terminal (floating)" })
 
 -- Completion --------------------------------------------------------------
--- <Up>/<Down> move through the entries without editing the text (<C-n>/<C-p> too);
--- <Tab> accepts the highlighted entry; <CR> is always a newline.
--- The <expr> functions fall back to the key's normal action when the menu is closed
--- (<Up>/<Down> move the cursor; <Tab>/<S-Tab> jump between snippet stops).
-local function cmp_expr(name)
-  return function()
-    return require("core.completion")[name]()
-  end
-end
+-- The menu is Neovim's own (lua/core/completion.lua): <Up>/<Down>/<C-n>/<C-p> move,
+-- <C-y> accepts, <C-e> closes. <Tab> accepts the highlighted entry (the first when none
+-- is), else jumps to the next snippet stop; <S-Tab> goes back. <CR> is always a newline.
 -- <CR>: the smart newline of core.indent (opens {|} into a block, indents after an
--- opening bracket where nothing else does). It never accepts a completion.
-map("i", "<CR>", function() return require("core.indent").enter() end,
-  { expr = true, desc = "Smart newline" })
-map("i", "<Tab>", cmp_expr("tab"), { expr = true, desc = "Accept completion / next snippet stop / Tab" })
-map("i", "<S-Tab>", cmp_expr("s_tab"), { expr = true, desc = "Previous snippet stop" })
-map("i", "<Up>", cmp_expr("up"), { expr = true, desc = "Previous completion / Up" })
-map("i", "<Down>", cmp_expr("down"), { expr = true, desc = "Next completion / Down" })
-map("i", "<C-y>", cmp_expr("confirm"), { expr = true, desc = "Accept completion" })
-map("i", "<C-e>", cmp_expr("cancel"), { expr = true, desc = "Close completion" })
+-- opening bracket where nothing else does). It closes an open menu first and never
+-- accepts a completion.
+map("i", "<CR>", function()
+  local close = vim.fn.pumvisible() == 1 and "<C-e>" or ""
+  return close .. require("core.indent").enter()
+end, { expr = true, desc = "Smart newline" })
+map("i", "<Tab>", function() return require("core.completion").tab() end,
+  { expr = true, desc = "Accept completion / next snippet stop / Tab" })
+map("i", "<S-Tab>", function() return require("core.completion").s_tab() end,
+  { expr = true, desc = "Previous completion / snippet stop" })
 -- Auto pairs (lua/core/autopairs.lua): one mapping per bracket / quote in config.autopairs.pairs.
 -- <BS> between a pair we inserted removes both. Toggle with :Autopairs.
 for _, k in ipairs(require("core.autopairs").keys()) do
@@ -82,12 +79,8 @@ end
 map("i", "<C-Space>", open_menu, { desc = "Open completion" })
 map("i", "<C-@>", open_menu, { desc = "Open completion" }) -- what most terminals send for Ctrl+Space
 
--- Parameter viewer (lua/core/signature.lua): opens by itself on "(" and ","; these
--- keys open/close it by hand and step through overloads while it is showing.
--- Note: <C-s> shadows Neovim's built-in insert-mode signature help.
-map("i", "<C-s>", function() require("core.signature").toggle() end, { desc = "Toggle parameter viewer" })
-map("i", "<A-n>", function() require("core.signature").cycle(1) end, { desc = "Next overload (parameter viewer)" })
-map("i", "<A-p>", function() require("core.signature").cycle(-1) end, { desc = "Previous overload (parameter viewer)" })
+-- Parameter viewer (lua/core/signature.lua) opens by itself on "(" and ","; <C-s> is
+-- Neovim's own insert-mode signature help and opens it by hand.
 
 -- Formatting ----------------------------------------------------------------
 -- Which formatter runs is set in lua/user/format.lua. The visual mapping goes
@@ -109,7 +102,8 @@ map("n", "<leader>ug", "<cmd>GitSignsToggle<CR>", { desc = "Toggle git signs" })
 -- Git hunks: the added / changed / deleted regions shown in the sign column.
 map("n", "]h", function() require("core.gitsigns").next_hunk() end, { desc = "Next git hunk" })
 map("n", "[h", function() require("core.gitsigns").prev_hunk() end, { desc = "Previous git hunk" })
-map("n", "<leader>gp", function() require("core.gitsigns").preview_hunk() end, { desc = "Preview git hunk" })
+-- <leader>H, not <leader>gp: a <leader>g<x> mapping would delay <leader>g (live grep) by 'timeoutlen'.
+map("n", "<leader>H", function() require("core.gitsigns").preview_hunk() end, { desc = "Preview git hunk" })
 
 -- Read-only ------------------------------------------------------------------
 -- Sets both 'readonly' (warns on :w) and 'modifiable' (blocks edits) for the
@@ -125,7 +119,6 @@ local function toggle_readonly()
   vim.notify(ro and "Buffer: read-only" or "Buffer: writable")
 end
 
-vim.api.nvim_create_user_command("ToggleReadOnly", toggle_readonly, { desc = "Toggle read-only (buffer)" })
 map("n", "<leader>ur", toggle_readonly, { desc = "Toggle read-only (buffer)" })
 
 -- Windows -------------------------------------------------------------------
@@ -134,7 +127,8 @@ map("n", "<leader>w", "<C-w>", { remap = false, desc = "Window commands" })
 local arrows = { h = "Left", j = "Down", k = "Up", l = "Right" }
 
 for dir, arrow in pairs(arrows) do
-  -- Focus: Ctrl+hjkl (normal, terminal) and Ctrl+arrows (also insert).
+  -- Focus: Ctrl+Shift+hjkl (normal, terminal; needs a terminal with the kitty keyboard
+  -- protocol, otherwise it arrives as plain Ctrl+hjkl) and Ctrl+arrows (also insert).
   local focus = "<C-\\><C-n><C-w>" .. dir
   map({ "n", "t" }, "<C-S-" .. dir .. ">", focus, { desc = "Focus window " .. dir })
   map({ "n", "i", "t" }, "<C-" .. arrow .. ">", focus, { desc = "Focus window " .. dir })
@@ -148,7 +142,7 @@ for dir, arrow in pairs(arrows) do
 end
 
 -- Tabs ----------------------------------------------------------------------
--- Alt+h / Alt+l switch tabs, from any mode (Alt+arrows don't work in a tty).
+-- Alt+Shift+h / Alt+Shift+l (or Alt+Shift+arrows) switch tabs, from any mode.
 map({ "n", "i", "t" }, "<A-S-h>", "<C-\\><C-n><cmd>tabprevious<CR>", { desc = "Previous tab" })
 map({ "n", "i", "t" }, "<A-S-l>", "<C-\\><C-n><cmd>tabnext<CR>", { desc = "Next tab" })
 map({ "n", "i", "t" }, "<A-S-Left>", "<C-\\><C-n><cmd>tabprevious<CR>", { desc = "Previous tab" })

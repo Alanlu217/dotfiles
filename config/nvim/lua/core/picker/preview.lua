@@ -79,7 +79,7 @@ local function match_end(buf, lnum, col, search)
     end
     return nil
   end
-  -- The native search speaks a small RE2-like regex, which is close to Vim's very magic.
+  -- ripgrep's regex syntax is close to Vim's very magic.
   local key = (icase and "i" or "c") .. pattern
   local re = regex_cache[key]
   if re == nil then

@@ -84,6 +84,7 @@ function M.pair_for(ft, key)
   local extra = cfg().filetype_pairs[ft]
   return (extra and extra[key]) or cfg().pairs[key]
 end
+
 local pair_for = M.pair_for
 
 --- May `key` pair in filetype `ft` (per `autopairs.filetypes`)?
@@ -97,6 +98,7 @@ function M.allowed_in(ft, key)
   end
   return not (type(rule) == "table" and rule[key] == false)
 end
+
 local allowed_in = M.allowed_in
 
 ---@return { row: integer, col: integer, before: string, after: string, line: string }

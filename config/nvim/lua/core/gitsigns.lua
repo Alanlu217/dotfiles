@@ -12,8 +12,6 @@
 -- ignored, show as fully added (config.git.signs.untracked).
 --
 --   :GitSignsToggle        signs on / off (vim.g.git_signs)
---   :GitHunkNext / :GitHunkPrev     jump to the next / previous hunk (honours 'wrapscan')
---   :GitHunkPreview        the old and new lines of the hunk under the cursor
 --
 --   require("core.gitsigns").next_hunk() / .prev_hunk() / .preview_hunk() / .toggle()
 --
@@ -339,7 +337,7 @@ function M.preview_hunk()
       lines[#lines + 1] = "+" .. l
     end
   end
-  vim.lsp.util.open_floating_preview(lines, "diff", { border = "solid", focus_id = "core_git_hunk" })
+  vim.lsp.util.open_floating_preview(lines, "diff", { focus_id = "core_git_hunk" })
 end
 
 -- Toggle ------------------------------------------------------------------------------
@@ -442,9 +440,6 @@ function M.setup()
   vim.api.nvim_create_user_command("GitSignsToggle", function()
     M.toggle()
   end, { desc = "Toggle git signs in the sign column" })
-  vim.api.nvim_create_user_command("GitHunkNext", M.next_hunk, { desc = "Jump to the next git hunk" })
-  vim.api.nvim_create_user_command("GitHunkPrev", M.prev_hunk, { desc = "Jump to the previous git hunk" })
-  vim.api.nvim_create_user_command("GitHunkPreview", M.preview_hunk, { desc = "Preview the git hunk under the cursor" })
 
   -- :ReloadConfig runs setup() again with files already open.
   for _, win in ipairs(vim.api.nvim_list_wins()) do

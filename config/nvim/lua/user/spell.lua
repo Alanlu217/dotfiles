@@ -1,17 +1,28 @@
 -- Per-buffer spell checking: the toggle follows the buffer, not the window.
+-- 'spell' is window-local; the buffer variable remembers the choice and is
+-- re-applied whenever the buffer is shown. `:set spell` and `:set nospell` update
+-- it too, so the toggle, the option and z= always agree.
 local function sync(buf)
   vim.wo.spell = vim.b[buf].spell_enabled == true
 end
 
+local group = vim.api.nvim_create_augroup("user_spell", { clear = true })
+
 vim.keymap.set("n", "<leader>us", function()
-  local enabled = not vim.b.spell_enabled
-  vim.b.spell_enabled = enabled
-  vim.wo.spell = enabled
-  vim.notify("Spell check " .. (enabled and "on" or "off"))
+  vim.wo.spell = not vim.wo.spell -- OptionSet records it in vim.b.spell_enabled
+  vim.notify("Spell check " .. (vim.wo.spell and "on" or "off"))
 end, { desc = "Toggle spell check (buffer)" })
 
+vim.api.nvim_create_autocmd("OptionSet", {
+  group = group,
+  pattern = "spell",
+  callback = function(ev)
+    vim.b[ev.buf].spell_enabled = vim.v.option_new == true or vim.v.option_new == 1 or vim.v.option_new == "1"
+  end,
+})
+
 vim.api.nvim_create_autocmd("BufWinEnter", {
-  group = vim.api.nvim_create_augroup("user_spell", { clear = true }),
+  group = group,
   callback = function(ev)
     sync(ev.buf)
   end,

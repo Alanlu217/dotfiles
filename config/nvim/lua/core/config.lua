@@ -5,20 +5,15 @@ local M = {}
 
 ---@type table
 M.defaults = {
-  native = {
-    auto_build = true, -- run `make` (incremental, in the background) before first use
-  },
-
   picker = {
     width = 0.6, -- fraction of the editor
     height = 0.6,
-    border = "solid",
+    border = nil, -- nil = the global 'winborder' (set in lua/user/options.lua)
     prompt = "> ",
     max_results = 200,
     max_files = 100000,
     hidden = true,
-    use_git = true, -- inside a git work tree list files with `git ls-files` (honours .gitignore); else walk the directory
-    scan_cache = true, -- reopening grep on the same folder starts from the last file list at once and refreshes it in the background
+    respect_ignore = true, -- rg skips what .gitignore / .ignore list (inside a git work tree); false = list everything
     ignore = { ".git", "node_modules", "target", ".direnv", "result", "__pycache__" },
     override_ui_select = true, -- route vim.ui.select (LSP code actions, etc.) through the picker
     grep = {
@@ -77,37 +72,21 @@ M.defaults = {
     autoinsert = true,    -- enter terminal-mode when focusing a live terminal
     close_on_exit = true, -- close on exit status 0; failures stay visible
     hide_numbers = true,
-    float = { width = 0.8, height = 0.8, border = "solid" },
+    float = { width = 0.8, height = 0.8, border = nil }, -- border nil = 'winborder'
   },
 
+  -- Insert-mode completion is Neovim's own ('autocomplete', 'complete', 'completeopt' in
+  -- lua/user/options.lua) with the LSP source from vim.lsp.completion (core.completion).
   completion = {
     enabled = true,
-    auto = true,                           -- open the menu while typing; false = only on <C-Space>
-    delay = 40,                            -- ms to wait after a keystroke before asking the sources
-    grace = 120,                           -- ms to wait for slow sources before showing what has arrived
-    max_items = 50,
-    sources = { "lsp", "path", "buffer" }, -- earlier wins when two sources offer the same word
-    trigger_chars = {},                    -- extra characters that open the menu, besides those the servers declare
-    docs = true,                           -- documentation popup for the highlighted item (needs "popup" in 'completeopt')
-    buffer = {
-      min_prefix = 2,                      -- characters typed before buffer words are offered
-      max_words = 5000,                    -- per buffer
-      max_bytes = 1048576,                 -- buffers larger than this are not scanned
-    },
-    path = {
-      max_entries = 1000,
-    },
+    lsp = true, -- feed language-server completions to the native menu
   },
 
-  -- Parameter viewer: LSP signature help next to the completion menu (core.signature).
+  -- Parameter viewer (core.signature): LSP signature help opened by the servers' trigger
+  -- characters (usually "(" and ","). <C-s> opens it by hand (Neovim's own mapping).
   signature = {
     enabled = true,
-    auto = true, -- open on the servers' trigger characters (usually "(" and ","); false = only on the keymap
-    delay = 30,  -- ms to wait after a keystroke before asking the servers
-    docs = true, -- show the active parameter's and the signature's documentation under the label
-    max_width = 80,
-    max_height = 10,
-    border = "solid",
+    auto = true,
   },
 
   -- Typst preview through tinymist (core.typst_preview).
@@ -136,6 +115,7 @@ M.defaults = {
   treesitter = {
     enabled = true,
     disable = {},                                       -- filetypes that keep regex syntax
+    folding = true,                                     -- foldmethod=expr with treesitter folds where highlighting runs
     max_bytes = 1048576,                                -- buffers larger than this keep regex syntax
     languages = { "lua", "c", "cpp", "rust", "typst" }, -- what :checkhealth core reports on
   },
@@ -168,12 +148,6 @@ M.defaults = {
       vim = { ['"'] = false },                       -- " starts a comment
       markdown = { ["'"] = false },
       rust = { ["'"] = false },                      -- lifetimes
-      ocaml = { ["'"] = false },
-      haskell = { ["'"] = false },
-      lisp = { ["'"] = false, ["`"] = false },
-      scheme = { ["'"] = false, ["`"] = false },
-      clojure = { ["'"] = false, ["`"] = false },
-      fennel = { ["'"] = false, ["`"] = false },
     },
     -- Letters that may stand right before an opening quote (f"..", b'..'), per filetype.
     string_prefixes = { python = "[rRbBfFuU]", rust = "[brc]" },
@@ -219,7 +193,7 @@ M.defaults = {
       update_in_insert = false,
       signs = true,
       virtual_text = { spacing = 2, prefix = ">" },
-      float = { border = "solid", source = true },
+      float = { source = true }, -- border follows 'winborder'
     },
   },
 }

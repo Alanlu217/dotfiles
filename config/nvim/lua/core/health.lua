@@ -2,65 +2,42 @@
 local M = {}
 
 function M.check()
-  local native = require("core.native")
   vim.health.start("core")
 
-  if vim.fn.has("nvim-0.11") == 1 then
-    vim.health.ok("Neovim >= 0.11")
+  if vim.fn.has("nvim-0.12") == 1 then
+    vim.health.ok("Neovim >= 0.12")
   else
-    vim.health.error("Neovim >= 0.11 required")
+    vim.health.error("Neovim >= 0.12 required (autocomplete, pumborder)")
+  end
+  if vim.o.winborder == "" then
+    vim.health.info("'winborder' is empty: floats have no border (set it in lua/user/options.lua)")
   end
 
-  vim.health.start("core.native")
-  local tc = native.toolchain()
-  if tc.make then
-    vim.health.ok(tc.make .. " found")
-  end
-  if tc.cc then
-    vim.health.ok(tc.cc .. " found")
-  end
-  if #tc.missing > 0 then
-    vim.health.warn(
-      table.concat(tc.missing, " and ") .. " not found; picker will use the Lua fallback",
-      vim.split("Install GNU make and a C compiler:\n" .. native.install_hint(true), "\n", { plain = true })
-    )
-  end
-  vim.health.info("sources: " .. native.paths.src)
-  vim.health.info("library: " .. native.paths.lib)
-
-  local lib, err = native.load()
-  if lib then
-    vim.health.ok("native core " .. native.version() .. " loaded")
+  vim.health.start("core.picker tools")
+  if vim.fn.executable("rg") == 1 then
+    vim.health.ok("rg found (file lists and live grep)")
   else
-    vim.health.warn("native core unavailable: " .. tostring(err))
+    vim.health.warn("rg not found: live grep is unavailable and file lists use a slower Lua walk", { "Install ripgrep" })
   end
 
   vim.health.start("core.completion")
+  if vim.fn.exists("&autocomplete") == 1 then
+    vim.health.ok(("'autocomplete' %s"):format(vim.o.autocomplete and "on" or "off"))
+  else
+    vim.health.error("'autocomplete' is missing: this Neovim is too old for the completion setup (needs 0.12+)")
+  end
   local copt = vim.opt.completeopt:get()
-  for _, need in ipairs({ "menuone", "noinsert" }) do
+  for _, need in ipairs({ "menuone", "popup" }) do
     if vim.tbl_contains(copt, need) then
       vim.health.ok("'completeopt' has " .. need)
     else
-      vim.health.error(("'completeopt' lacks '%s'; accepting without inserting needs it (set in lua/user/options.lua)"):format(need))
+      vim.health.warn(("'completeopt' lacks '%s' (set in lua/user/options.lua)"):format(need))
     end
-  end
-  if vim.tbl_contains(copt, "popup") then
-    vim.health.ok("'completeopt' has popup (documentation window)")
-  else
-    vim.health.warn("'completeopt' lacks 'popup'; completion documentation will not be shown")
-  end
-  if vim.tbl_contains(copt, "noselect") then
-    vim.health.warn("'completeopt' has noselect; <Tab> still accepts the first entry when none is highlighted")
   end
   if vim.snippet and vim.snippet.expand then
     vim.health.ok("vim.snippet available")
   else
     vim.health.error("vim.snippet missing; snippet completions cannot be expanded")
-  end
-  if vim.api.nvim_complete_set or vim.api.nvim__complete_set then
-    vim.health.ok("lazy documentation updates supported")
-  else
-    vim.health.info("no nvim_complete_set; documentation only shows for items that arrive with it")
   end
 
   vim.health.start("core.format")

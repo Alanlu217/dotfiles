@@ -75,7 +75,20 @@ function M.start(buf)
   if not (has_parser and has_query) then
     return false -- without a highlights query the tree would switch regex syntax off for nothing
   end
-  return (pcall(vim.treesitter.start, buf, lang))
+  if not pcall(vim.treesitter.start, buf, lang) then
+    return false
+  end
+  -- Folds from the syntax tree, in the windows showing this buffer (all open: see
+  -- 'foldlevelstart' in lua/user/options.lua). Left alone when folding was set by hand.
+  if cfg.folding then
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+      if vim.wo[win].foldmethod == "manual" then
+        vim.wo[win][0].foldmethod = "expr"
+        vim.wo[win][0].foldexpr = "v:lua.vim.treesitter.foldexpr()"
+      end
+    end
+  end
+  return true
 end
 
 ---@param buf integer
