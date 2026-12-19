@@ -141,6 +141,10 @@ function M.open(spec)
     vim.bo[buf].swapfile = false
   end
   vim.bo[prompt_buf].buftype = "prompt"
+  -- No completion menu in the prompt: it would only be in the way of <C-n>/<Tab>. (Option is new; older Neovim lacks it.)
+  pcall(function()
+    vim.bo[prompt_buf].autocomplete = false
+  end)
   vim.bo[list_buf].modifiable = false
   vim.fn.prompt_setprompt(prompt_buf, prompt_text)
 
@@ -456,7 +460,8 @@ function M.open(spec)
   bind({ "n" }, normal_only)
 
   -- Autocmds ----------------------------------------------------------------
-  vim.api.nvim_create_autocmd({ "TextChangedI", "TextChanged" }, {
+  -- TextChangedP: text typed while a completion menu is open fires that instead of TextChangedI.
+  vim.api.nvim_create_autocmd({ "TextChangedI", "TextChangedP", "TextChanged" }, {
     group = group,
     buffer = prompt_buf,
     callback = request,
