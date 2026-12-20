@@ -137,13 +137,18 @@ end
 ---@param set table<string, boolean>
 ---@return string
 local function mode_string(set)
-  local copy = vim.deepcopy(set)
-  if copy.x and copy.s then
-    copy.x, copy.s, copy.v = nil, nil, true
-  end
+  local merge = set.x and set.s -- x + s is shown as v
   local out = {}
   for _, m in ipairs(DISPLAY_ORDER) do
-    if copy[m] then
+    local on = set[m]
+    if merge then
+      if m == "x" or m == "s" then
+        on = false
+      elseif m == "v" then
+        on = true
+      end
+    end
+    if on then
       out[#out + 1] = m
     end
   end
@@ -231,7 +236,7 @@ local function collect(with_builtin)
   entries = vim.list_extend(kept, custom)
 
   if with_builtin then
-    local taken = vim.deepcopy(claimed)
+    local taken = claimed -- not needed again after this
     for _, entry in ipairs(entries) do
       for m in pairs(entry.modes) do
         taken[m .. "\0" .. entry.lhsraw] = true
@@ -350,10 +355,7 @@ function M.open(opts)
       )
       label = (label:gsub("[\r\n]+", " "):gsub("%s+$", ""))
 
-      seen[label] = (seen[label] or 0) + 1
-      if seen[label] > 1 then
-        label = ("%s (%d)"):format(label, seen[label])
-      end
+      label = util.unique_label(seen, label, "%s (%d)")
       labels[#labels + 1] = label
       lookup[label] = entry
     end

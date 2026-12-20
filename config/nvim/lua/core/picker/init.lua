@@ -96,10 +96,7 @@ function M.select(items, opts, on_choice)
   local labels, lookup, seen = {}, {}, {}
   for i, item in ipairs(items) do
     local label = (tostring(format(item)):gsub("[\r\n]+", " "))
-    seen[label] = (seen[label] or 0) + 1
-    if seen[label] > 1 then
-      label = ("%s [%d]"):format(label, seen[label])
-    end
+    label = require("core.util").unique_label(seen, label, "%s [%d]")
     labels[i] = label
     lookup[label] = i
   end
@@ -139,7 +136,7 @@ function M.setup()
     if vim.tbl_contains(names, name) then
       M[name]()
     else
-      vim.notify("Pick: unknown source '" .. o.args .. "'", vim.log.levels.ERROR)
+      require("core.util").notify("Pick: unknown source '" .. o.args .. "'", vim.log.levels.ERROR)
     end
   end, {
     nargs = "?",

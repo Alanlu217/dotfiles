@@ -50,6 +50,12 @@ local function size(value, total)
   return math.max(1, math.floor(value))
 end
 
+--- Start the user's shell as a terminal job in the current buffer.
+---@param dir? string working directory (nil: Neovim's)
+local function start_shell(dir)
+  vim.fn.jobstart(vim.o.shell, { term = true, cwd = dir })
+end
+
 ---@alias core.TermPlacement "full"|"bottom"|"right"|"float"
 
 --- Open a terminal. `full` (the default, see `terminal.default`) takes over the
@@ -73,7 +79,7 @@ function M.open(where)
     if where == "full" then
       vim.cmd.enew()
     end
-    vim.fn.jobstart(vim.o.shell, { term = true, cwd = dir })
+    start_shell(dir)
   else
     vim.cmd.terminal()
   end
@@ -217,13 +223,13 @@ end
 
 --- Toggle the current tab's floating terminal. The shell survives while hidden.
 function M.toggle_float()
-  local dir = require("core.files").current_dir()
   local float = tab_float()
   if float_valid(float) then
     vim.api.nvim_win_hide(float.win)
     float.win = nil
     return
   end
+  local dir = require("core.files").current_dir()
 
   if not (float.buf and vim.api.nvim_buf_is_valid(float.buf)) then
     float.buf = vim.api.nvim_create_buf(false, true)
@@ -232,7 +238,7 @@ function M.toggle_float()
   vim.wo[float.win].winhighlight = "NormalFloat:Normal"
 
   if vim.bo[float.buf].buftype ~= "terminal" then
-    vim.fn.jobstart(vim.o.shell, { term = true, cwd = dir })
+    start_shell(dir)
   end
   vim.cmd.startinsert()
 end

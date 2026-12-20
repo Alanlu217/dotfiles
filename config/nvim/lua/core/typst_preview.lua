@@ -28,7 +28,6 @@ local M = {}
 ---@field id string tinymist task id
 ---@field client_id integer
 ---@field url string
----@field file string
 
 local state ---@type core.typst_preview.State?
 local starting = false
@@ -44,11 +43,7 @@ local function cfg()
   return config.get().typst_preview
 end
 
----@param msg string
----@param level? integer
-local function notify(msg, level)
-  util.notify("typst preview: " .. msg, level)
-end
+local notify = util.notifier("typst preview")
 
 ---@return boolean
 local function is_following()
@@ -85,6 +80,15 @@ local function exec(client, command, args, cb)
       cb(err, result)
     end
   end)
+end
+
+--- Forget the running preview and ask tinymist to kill it. Needs a live `state`.
+---@param client vim.lsp.Client
+---@param cb? fun(err: any, result: any)
+local function kill(client, cb)
+  local id = state.id
+  state, last_sent = nil, nil
+  exec(client, "tinymist.doKillPreview", { id }, cb)
 end
 
 ---@param url string
@@ -141,7 +145,7 @@ end
 ---@param force? boolean send even when the position has not changed
 function M.sync(force)
   local client = live_client()
-  if not client or not state then
+  if not client then
     return
   end
   local buf = vim.api.nvim_get_current_buf()
@@ -170,15 +174,7 @@ local function schedule_sync()
   if not state or not is_following() or vim.uv.now() < ignore_until then
     return
   end
-  timer = timer or vim.uv.new_timer()
-  timer:stop()
-  timer:start(
-    cfg().debounce,
-    0,
-    vim.schedule_wrap(function()
-      M.sync()
-    end)
-  )
+  timer = util.debounce(timer, cfg().debounce, M.sync)
 end
 
 -- Preview -> Neovim ---------------------------------------------------------
@@ -284,7 +280,7 @@ end
 
 --- Start the preview for the current buffer and open it, or reopen a running one.
 function M.open()
-  if live_client() and state then
+  if live_client() then
     open_url(state.url)
     return
   end
@@ -317,7 +313,7 @@ function M.open()
         notify("could not start the preview:\n" .. vim.inspect(err or res), vim.log.levels.ERROR)
         return
       end
-      state = { id = id, client_id = client.id, url = "http://" .. res.staticServerAddr, file = file }
+      state = { id = id, client_id = client.id, url = "http://" .. res.staticServerAddr }
       last_sent = nil
       open_url(state.url)
       -- The page needs a moment to connect before it can be scrolled.
@@ -330,13 +326,11 @@ end
 
 function M.stop()
   local client = live_client()
-  if not client or not state then
+  if not client then
     notify("no preview running")
     return
   end
-  local id = state.id
-  state, last_sent = nil, nil
-  exec(client, "tinymist.doKillPreview", { id })
+  kill(client)
   notify("stopped")
 end
 
@@ -362,12 +356,10 @@ function M.set_theme(value)
   notify("theme " .. value)
 
   local client = live_client()
-  if not client or not state then
+  if not client then
     return
   end
-  local id = state.id
-  state, last_sent = nil, nil
-  exec(client, "tinymist.doKillPreview", { id }, function()
+  kill(client, function()
     vim.schedule(M.open)
   end)
 end

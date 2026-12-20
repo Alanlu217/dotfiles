@@ -8,6 +8,7 @@
 --   id gone everywhere    delete
 --   line without id       create (a trailing "/" makes a directory)
 local fs = require("core.files.fs")
+local util = require("core.util")
 
 local M = {}
 
@@ -23,7 +24,6 @@ local registry = {} ---@type table<integer, core.files.Registered>
 local last_id = 0
 
 ---@param dir string
----@param name string
 ---@param entry core.files.Entry
 ---@return integer
 function M.register(dir, entry)
@@ -67,13 +67,6 @@ local function check_name(name)
       return ("'%s' is not allowed in a name: %s"):format(part, name)
     end
   end
-end
-
----@param path string
----@param under string
----@return boolean
-local function is_under(path, under)
-  return path:sub(1, #under + 1) == under .. "/"
 end
 
 ---@class core.files.Plan
@@ -161,7 +154,7 @@ function M.build(bufs)
 
   -- Targets must be free, or become free; nothing goes into itself.
   local function check_target(src, dst)
-    if src and is_under(dst, src) then
+    if src and util.is_under(dst, src) then
       return ("cannot put %s inside itself"):format(vim.fn.fnamemodify(src, ":~"))
     end
     if fs.exists(dst) and not freed[dst] then
@@ -237,7 +230,7 @@ function M.execute(plan, hooks)
   -- (of a parent directory, say) shift them.
   local function resolve(path)
     for _, r in ipairs(applied) do
-      if path == r.src or is_under(path, r.src) then
+      if util.is_within(path, r.src) then
         path = r.dst .. path:sub(#r.src + 1)
       end
     end

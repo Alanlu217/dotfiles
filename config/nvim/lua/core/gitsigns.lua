@@ -21,7 +21,6 @@ local util = require("core.util")
 
 local M = {}
 
-local uv = vim.uv or vim.loop
 local ns = vim.api.nvim_create_namespace("core_git_signs")
 
 ---@alias core.gitsigns.Kind "add"|"change"|"delete"|"topdelete"
@@ -142,8 +141,7 @@ local function update(buf)
     text = text .. "\n"
   end
 
-  local diff = (vim.text and vim.text.diff) or vim.diff
-  local ok, indices = pcall(diff, s.base, text, { result_type = "indices" })
+  local ok, indices = pcall(util.diff, s.base, text, { result_type = "indices" })
   if not ok or type(indices) ~= "table" then
     clear(buf)
     return
@@ -161,15 +159,9 @@ local function schedule_update(buf)
   if not s then
     return
   end
-  s.timer = s.timer or uv.new_timer()
-  s.timer:stop()
-  s.timer:start(
-    config.get().git.signs.delay,
-    0,
-    vim.schedule_wrap(function()
-      update(buf)
-    end)
-  )
+  s.timer = util.debounce(s.timer, config.get().git.signs.delay, function()
+    update(buf)
+  end)
 end
 
 -- Index copy --------------------------------------------------------------------------
@@ -237,7 +229,7 @@ local function attach(buf)
     and vim.bo[buf].buftype == ""
     and vim.api.nvim_buf_get_name(buf) ~= ""
     and require("core.git").root(buf) ~= nil
-    and vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) <= cfg.max_bytes
+    and util.buf_bytes(buf) <= cfg.max_bytes
   if not eligible then
     if state[buf] then
       clear(buf)
@@ -348,12 +340,10 @@ function M.toggle()
   local value = not M.enabled()
   vim.g.git_signs = value
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if value then
-      detach(buf) -- forget everything; buffers re-attach as they are entered
-    else
+    if not value then
       clear(buf)
-      detach(buf)
     end
+    detach(buf) -- forget everything; buffers re-attach as they are entered
   end
   if value then
     for _, win in ipairs(vim.api.nvim_list_wins()) do

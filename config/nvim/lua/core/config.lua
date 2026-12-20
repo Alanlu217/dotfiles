@@ -250,8 +250,4 @@ function M.get()
   return cached
 end
 
-function M.reset()
-  cached = nil
-end
-
 return M

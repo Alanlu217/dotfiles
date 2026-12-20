@@ -15,7 +15,6 @@
 --   :GitBlameToggle[!] [on|off|toggle|reset]   inline blame; ! = this buffer only
 --   :GitRefresh                                 re-read the status of this repository
 --
---   require("core.git").statusline(buf?)        string for the statusline ("" outside a repo)
 --   require("core.git").status(buf?)            { branch, ahead, behind, staged, modified, untracked, conflicts }?
 --   require("core.git").blame_enabled(buf?) / .blame_set(value, buf?) / .blame_toggle(buf?)
 --
@@ -56,9 +55,7 @@ end
 --- Root of the repository `buf` belongs to (nil for scratch buffers and files outside one).
 ---@param buf integer
 ---@return string?
-function M.root(buf)
-  return buf_root(buf)
-end
+M.root = buf_root
 
 -- Status ------------------------------------------------------------------------------
 
@@ -164,19 +161,13 @@ local function request_status(root, force)
   end
 
   pending[root] = pending[root] or force or false
-  status_timer = status_timer or uv.new_timer()
-  status_timer:stop()
-  status_timer:start(
-    config.get().git.refresh_ms,
-    0,
-    vim.schedule_wrap(function()
-      local batch = pending
-      pending = {}
-      for r in pairs(batch) do
-        run_status(r)
-      end
-    end)
-  )
+  status_timer = util.debounce(status_timer, config.get().git.refresh_ms, function()
+    local batch = pending
+    pending = {}
+    for r in pairs(batch) do
+      run_status(r)
+    end
+  end)
 end
 
 --- Cached status of the repository `buf` is in (nil outside one, or until the first read).
@@ -196,30 +187,6 @@ function M.status(buf)
     return nil
   end
   return cache[root].status
-end
-
---- "main ^1 v2 +3 ~4 ?5" for the statusline; "" outside a repository.
----@param buf? integer
----@return string
-function M.statusline(buf)
-  local s = M.status(buf)
-  if not s then
-    return ""
-  end
-  local sym = config.get().git.symbols
-  local parts = { s.branch }
-  local function add(symbol, n)
-    if n > 0 then
-      parts[#parts + 1] = symbol .. n
-    end
-  end
-  add(sym.ahead, s.ahead)
-  add(sym.behind, s.behind)
-  add(sym.staged, s.staged)
-  add(sym.modified, s.modified)
-  add(sym.untracked, s.untracked)
-  add(sym.conflict, s.conflicts)
-  return table.concat(parts, " ")
 end
 
 -- Blame -------------------------------------------------------------------------------
@@ -325,7 +292,7 @@ local function request_blame(buf)
     return
   end
   local cfg = config.get().git.blame
-  if vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > cfg.max_bytes then
+  if util.buf_bytes(buf) > cfg.max_bytes then
     return
   end
 
@@ -387,15 +354,9 @@ local function on_move()
     return -- same line, same text: horizontal moves keep the virtual text
   end
   clear(buf)
-  blame_timer = blame_timer or uv.new_timer()
-  blame_timer:stop()
-  blame_timer:start(
-    config.get().git.blame.delay,
-    0,
-    vim.schedule_wrap(function()
-      request_blame(vim.api.nvim_get_current_buf())
-    end)
-  )
+  blame_timer = util.debounce(blame_timer, config.get().git.blame.delay, function()
+    request_blame(vim.api.nvim_get_current_buf())
+  end)
 end
 
 local function after_blame_change()
@@ -499,14 +460,15 @@ function M.setup()
     end,
   })
 
+  local toggle_notify = util.notifier("GitBlameToggle")
   vim.api.nvim_create_user_command("GitBlameToggle", function(o)
     local arg = o.args
     if arg ~= "" and arg ~= "on" and arg ~= "off" and arg ~= "toggle" and arg ~= "reset" then
-      util.notify("GitBlameToggle: expected on, off, toggle or reset", vim.log.levels.ERROR)
+      toggle_notify("expected on, off, toggle or reset", vim.log.levels.ERROR)
       return
     end
     if arg == "reset" and not o.bang then
-      util.notify("GitBlameToggle: reset clears a buffer override, use :GitBlameToggle! reset", vim.log.levels.ERROR)
+      toggle_notify("reset clears a buffer override, use :GitBlameToggle! reset", vim.log.levels.ERROR)
       return
     end
     local buf = o.bang and vim.api.nvim_get_current_buf() or nil

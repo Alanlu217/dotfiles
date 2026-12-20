@@ -20,7 +20,7 @@ local M = {}
 local SCHEME = "files://"
 local NS = vim.api.nvim_create_namespace("core.files")
 local NS_DIFF = vim.api.nvim_create_namespace("core.files.diff")
-local WINHL = "Normal:PickerNormal,FloatBorder:PickerBorder,FloatTitle:PickerTitle"
+local WINHL = util.FLOAT_WINHL
 
 local bufs = {} ---@type table<integer, { dir: string, ids: integer[] }>
 local wins = {} ---@type table<integer, { saved: table, pv?: table, gen: integer }>
@@ -33,11 +33,7 @@ local function cfg()
   return config.get().files
 end
 
----@param msg string
----@param level? integer
-local function notify(msg, level)
-  util.notify("Files: " .. msg, level)
-end
+local notify = util.notifier("Files")
 
 ---@param path string
 ---@return string
@@ -151,11 +147,8 @@ local function define_highlights()
     FilesLinkBroken = "DiagnosticError",
     FilesSpecial = "WarningMsg",
     FilesTarget = "Comment",
-    PickerNormal = "NormalFloat",
-    PickerBorder = "FloatBorder",
-    PickerTitle = "FloatTitle",
   }
-  for name, link in pairs(links) do
+  for name, link in pairs(vim.tbl_extend("error", links, util.FLOAT_HL)) do
     vim.api.nvim_set_hl(0, name, { link = link, default = true })
   end
   -- Line-number colours for pending edits: the same groups as core.gitsigns. When git signs are not
@@ -330,7 +323,7 @@ local function preview_layout(win)
     return nil
   end
   local border = util.border(pcfg.border)
-  local edge = border == "none" and 0 or 1
+  local edge = util.border_edge(border)
   local outer = math.max(20, math.floor(width * pcfg.width))
   return {
     relative = "win",
@@ -475,7 +468,7 @@ local function follow_move(src, dst)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buftype == "" then
       local name = vim.api.nvim_buf_get_name(b)
-      if name == src or name:sub(1, #src + 1) == src .. "/" then
+      if util.is_within(name, src) then
         pcall(vim.api.nvim_buf_set_name, b, dst .. name:sub(#src + 1))
       end
     end
@@ -487,7 +480,7 @@ local function drop_deleted(path)
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].buftype == "" and not vim.bo[b].modified then
       local name = vim.api.nvim_buf_get_name(b)
-      if name == path or name:sub(1, #path + 1) == path .. "/" then
+      if util.is_within(name, path) then
         pcall(vim.api.nvim_buf_delete, b, { force = true })
       end
     end
@@ -750,7 +743,6 @@ function M.open(dir, opts)
   if hidden == nil then
     hidden = cfg().hidden
   end
-  define_highlights()
 
   local old = vim.api.nvim_get_current_buf()
   local buf = get_buf(dir)

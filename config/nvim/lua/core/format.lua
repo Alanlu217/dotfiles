@@ -275,7 +275,7 @@ end
 
 -- Applying the result ----------------------------------------------------------------
 
-local diff = (vim.text and vim.text.diff) or vim.diff
+local diff = util.diff
 
 --- Replace the buffer text by `out`, touching only the lines that differ.
 ---@param buf integer
@@ -636,11 +636,11 @@ function M.toggle(buf)
   if buf then
     buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
     local value = not M.enabled(buf)
-    vim.b[buf].format_on_save = value
+    M.set(value, buf)
     return value
   end
   local value = not global_enabled()
-  vim.g.format_on_save = value
+  M.set(value)
   return value
 end
 
@@ -727,7 +727,7 @@ function M.setup()
       if vim.fn.fnamemodify(ev.file, ":p") ~= vim.api.nvim_buf_get_name(buf) then
         return -- ":w other-file" does not touch this buffer's file
       end
-      local size = vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf))
+      local size = util.buf_bytes(buf)
       if size > config.get().format.max_bytes then
         return
       end
@@ -781,6 +781,7 @@ function M.setup()
     end
   end, { range = true, desc = "Format the buffer (a range goes through the LSP)" })
 
+  local toggle_notify = util.notifier("FormatToggle")
   vim.api.nvim_create_user_command("FormatToggle", function(o)
     local arg = o.args
     local value ---@type boolean?
@@ -789,11 +790,11 @@ function M.setup()
     elseif arg == "off" then
       value = false
     elseif arg ~= "" and arg ~= "toggle" and arg ~= "reset" then
-      util.notify("FormatToggle: expected on, off, toggle or reset", vim.log.levels.ERROR)
+      toggle_notify("expected on, off, toggle or reset", vim.log.levels.ERROR)
       return
     end
     if arg == "reset" and not o.bang then
-      util.notify("FormatToggle: reset clears a buffer override, use :FormatToggle! reset", vim.log.levels.ERROR)
+      toggle_notify("reset clears a buffer override, use :FormatToggle! reset", vim.log.levels.ERROR)
       return
     end
 
@@ -805,15 +806,17 @@ function M.setup()
         return
       end
       if value == nil then
-        value = not M.enabled(buf)
+        value = M.toggle(buf)
+      else
+        M.set(value, buf)
       end
-      M.set(value, buf)
       util.notify("Format on save (buffer): " .. (value and "on" or "off"))
     else
       if value == nil then
-        value = not global_enabled()
+        value = M.toggle()
+      else
+        M.set(value)
       end
-      M.set(value)
       util.notify("Format on save (global): " .. (value and "on" or "off"))
     end
   end, {

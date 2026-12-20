@@ -10,7 +10,7 @@ local group = vim.api.nvim_create_augroup("user_spell", { clear = true })
 
 vim.keymap.set("n", "<leader>us", function()
   vim.wo.spell = not vim.wo.spell -- OptionSet records it in vim.b.spell_enabled
-  vim.notify("Spell check " .. (vim.wo.spell and "on" or "off"))
+  require("core.util").notify("Spell check " .. (vim.wo.spell and "on" or "off"))
 end, { desc = "Toggle spell check (buffer)" })
 
 vim.api.nvim_create_autocmd("OptionSet", {

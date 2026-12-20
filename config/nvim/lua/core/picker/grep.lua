@@ -79,22 +79,35 @@ end
 
 -- Matcher ----------------------------------------------------------------------
 
+local grep_failed = util.notifier("Grep failed")
+
 ---@param root string
 ---@param cfg table config.get().picker
 ---@return core.Matcher
 local function new_matcher(root, cfg)
   local gcfg = cfg.grep
-  local m = { loading = false, truncated = false, disposed = false, hint = nil }
-  local listeners = {}
+  local m = matcher.new()
+  m.loading = false
   local last_count = 0
   local running ---@type { cancel: fun() }?
   local missing_reported = false
+  local rg_found = false -- only a positive answer is kept: rg may be installed meanwhile
+
+  -- Everything but the query is fixed for the life of this matcher.
+  local base_args = matcher.rg_args({ ignore = cfg.ignore, hidden = cfg.hidden, respect_ignore = cfg.respect_ignore })
+  vim.list_extend(base_args, {
+    "--line-number",
+    "--column",
+    "--no-heading",
+    "--with-filename",
+    "--smart-case",
+    "--max-filesize=" .. gcfg.max_filesize,
+    "--max-columns=" .. (gcfg.max_text * 2),
+    "--max-columns-preview",
+  })
 
   m.count = function()
     return last_count
-  end
-  m.subscribe = function(fn)
-    listeners[#listeners + 1] = fn
   end
   --- The query changed while a search runs: stop it, its answer is stale.
   m.cancel = function()
@@ -102,10 +115,10 @@ local function new_matcher(root, cfg)
       running.cancel()
     end
   end
+  local dispose = m.dispose
   m.dispose = function()
-    m.disposed = true
+    dispose()
     m.cancel()
-    listeners = {}
   end
 
   ---@param hits table[]
@@ -126,17 +139,7 @@ local function new_matcher(root, cfg)
   --- Run rg for `pattern`. `done(hits, more, status)`: status is "ok", "cancelled", "bad_pattern"
   --- (rg could not parse a regex) or "failed" (stderr text in `err`).
   local function search(pattern, fixed, limit, done)
-    local args = matcher.rg_args({ ignore = cfg.ignore, hidden = cfg.hidden, respect_ignore = cfg.respect_ignore })
-    vim.list_extend(args, {
-      "--line-number",
-      "--column",
-      "--no-heading",
-      "--with-filename",
-      "--smart-case",
-      "--max-filesize=" .. gcfg.max_filesize,
-      "--max-columns=" .. (gcfg.max_text * 2),
-      "--max-columns-preview",
-    })
+    local args = vim.list_slice(base_args)
     if fixed then
       args[#args + 1] = "--fixed-strings"
     end
@@ -207,7 +210,8 @@ local function new_matcher(root, cfg)
       cb({})
       return
     end
-    if vim.fn.executable("rg") == 0 then
+    rg_found = rg_found or vim.fn.executable("rg") == 1
+    if not rg_found then
       if not missing_reported then
         missing_reported = true
         util.notify("Live grep needs ripgrep (rg) on PATH", vim.log.levels.ERROR)
@@ -222,13 +226,13 @@ local function new_matcher(root, cfg)
         -- Still being typed ("foo("): search it as plain text instead.
         return search(pattern, true, limit, function(h, mo, st, e)
           if st == "failed" then
-            util.notify("Grep failed: " .. tostring(e), vim.log.levels.ERROR)
+            grep_failed(tostring(e), vim.log.levels.ERROR)
           end
           deliver(h, mo, "plain text (not a regex)", cb)
         end)
       end
       if status == "failed" then
-        util.notify("Grep failed: " .. tostring(err), vim.log.levels.ERROR)
+        grep_failed(tostring(err), vim.log.levels.ERROR)
         last_count, m.truncated, m.hint = 0, false, "search failed"
         cb({})
         return
@@ -273,7 +277,7 @@ function M.open(opts)
       if not path then
         return
       end
-      vim.cmd(("%s %s"):format(action, vim.fn.fnameescape(vim.fs.joinpath(root, path))))
+      util.open_file(vim.fs.joinpath(root, path), action)
       local lnum = math.max(1, math.min(line, vim.api.nvim_buf_line_count(0)))
       pcall(vim.api.nvim_win_set_cursor, 0, { lnum, math.max(0, col - 1) })
       vim.cmd.normal({ "zvzz", bang = true })

@@ -6,6 +6,90 @@ function M.notify(msg, level)
   vim.notify(msg, level or vim.log.levels.INFO, { title = "config" })
 end
 
+--- A notify function whose messages all start with "<prefix>: ".
+---@param prefix string
+---@return fun(msg: string, level?: integer)
+function M.notifier(prefix)
+  return function(msg, level)
+    M.notify(prefix .. ": " .. msg, level)
+  end
+end
+
+--- Run `fn` once `ms` after the last call: (re)starts `timer`, creating it when nil, and
+--- returns it so the caller can keep it: `t = util.debounce(t, 100, fn)`.
+---@param timer? uv.uv_timer_t
+---@param ms integer
+---@param fn fun()
+---@return uv.uv_timer_t
+function M.debounce(timer, ms, fn)
+  timer = timer or assert(vim.uv.new_timer())
+  timer:stop()
+  timer:start(ms, 0, vim.schedule_wrap(fn))
+  return timer
+end
+
+--- Size of `buf` in bytes.
+---@param buf integer
+---@return integer
+function M.buf_bytes(buf)
+  return vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf))
+end
+
+--- vim.text.diff on Neovim 0.12+, vim.diff before.
+M.diff = (vim.text and vim.text.diff) or vim.diff
+
+--- Is `path` somewhere below `under`? (both normalized; not true for `under` itself)
+---@param path string
+---@param under string
+---@return boolean
+function M.is_under(path, under)
+  return path:sub(1, #under + 1) == under .. "/"
+end
+
+--- Is `path` `root` itself or somewhere below it?
+---@param path string
+---@param root string
+---@return boolean
+function M.is_within(path, root)
+  return path == root or M.is_under(path, root)
+end
+
+--- Window highlight and the groups behind it, shared by the picker and the file browser.
+M.FLOAT_WINHL = "Normal:PickerNormal,FloatBorder:PickerBorder,FloatTitle:PickerTitle"
+M.FLOAT_HL = { PickerNormal = "NormalFloat", PickerBorder = "FloatBorder", PickerTitle = "FloatTitle" }
+
+--- Make `label` unique among those already counted in `seen`: the second occurrence becomes
+--- `suffix:format(label, 2)`, e.g. "%s [%d]".
+---@param seen table<string, integer>
+---@param label string
+---@param suffix string
+---@return string
+function M.unique_label(seen, label, suffix)
+  local n = (seen[label] or 0) + 1
+  seen[label] = n
+  if n > 1 then
+    return suffix:format(label, n)
+  end
+  return label
+end
+
+--- Ex command that opens a buffer, by picker action.
+M.BUFFER_CMDS = { edit = "buffer", split = "sbuffer", vsplit = "vertical sbuffer", tabedit = "tab sbuffer" }
+
+--- Open `path` with an ex command such as "edit", "split" or "tabedit".
+---@param path string
+---@param action string
+function M.open_file(path, action)
+  vim.cmd(("%s %s"):format(action, vim.fn.fnameescape(path)))
+end
+
+--- Cells a border takes on each side: 0 for none.
+---@param border string|string[]
+---@return integer
+function M.border_edge(border)
+  return border == "none" and 0 or 1
+end
+
 --- require() that never throws: failures are reported once the UI is up.
 ---@param mod string
 ---@return boolean ok, any result

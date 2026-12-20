@@ -6,6 +6,7 @@
 -- in its own hidden scratch buffer, so going back to it is instant and its
 -- treesitter tree is kept. The cache is per picker session and wiped on dispose().
 local config = require("core.config")
+local util = require("core.util")
 
 local uv = vim.uv
 
@@ -47,7 +48,7 @@ end
 --- The loaded, ordinary buffer editing `path`, if any: it holds the truth, unsaved edits included.
 ---@param path string
 ---@return integer?
-function M.loaded_buf(path)
+local function loaded_buf(path)
   path = vim.fs.normalize(path)
   for _, nr in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(nr) and vim.bo[nr].buftype == "" and vim.api.nvim_buf_get_name(nr) == path then
@@ -57,6 +58,7 @@ function M.loaded_buf(path)
 end
 
 local regex_cache = {} ---@type table<string, vim.regex|false>
+local regex_cache_size, REGEX_CACHE_MAX = 0, 200
 
 --- 1-based byte column after the match that starts at `col` of line `lnum`, or nil when
 --- it can't be told (the line changed, a regex flavour we can't translate, ...).
@@ -85,7 +87,11 @@ local function match_end(buf, lnum, col, search)
   if re == nil then
     local ok, compiled = pcall(vim.regex, "\\v" .. (icase and "\\c" or "\\C") .. pattern)
     re = ok and compiled or false
+    if regex_cache_size >= REGEX_CACHE_MAX then
+      regex_cache, regex_cache_size = {}, 0
+    end
     regex_cache[key] = re
+    regex_cache_size = regex_cache_size + 1
   end
   if not re then
     return nil
@@ -173,7 +179,7 @@ local function start_highlight(buf, ft, bytes, cfg)
   end
   -- No usable parser: classic regex syntax, like the editor does. Setting only 'syntax'
   -- (not 'filetype') loads syntax/<ft>.vim without running ftplugins or FileType autocmds.
-  if vim.g.syntax_on ~= nil or vim.fn.exists("g:syntax_on") == 1 then
+  if vim.g.syntax_on ~= nil then
     pcall(vim.api.nvim_buf_call, buf, function()
       vim.bo[buf].syntax = ft
     end)
@@ -188,6 +194,7 @@ function M.new(opts)
   local self = {}
   local win ---@type integer?
   local win_cfg ---@type table?
+  local shown_title ---@type string|false|nil key of the title on the window (nil: unknown)
   local text_buf ---@type integer? shared by every text target
   local files = {} ---@type table<string, { buf: integer, key: string }>
   local lru = {} ---@type string[] least recently used first
@@ -242,7 +249,13 @@ function M.new(opts)
     if not alive() then
       return
     end
-    if not text or win_cfg.border == "none" then
+    -- Same title as already shown: nothing to redo (show_buf styles the window on a buffer change).
+    local key = text and win_cfg.border ~= "none" and (text .. "\0" .. (suffix or "")) or false
+    if key == shown_title then
+      return
+    end
+    shown_title = key
+    if not key then
       vim.api.nvim_win_set_config(win, win_cfg)
       style_win() -- set_config re-applies style = "minimal" over our options
       return
@@ -333,6 +346,11 @@ function M.new(opts)
       used = used + rows
       top = top - 1
     end
+    -- Every line takes at least one row, so max_top >= count + 1 - height; when `lnum` is
+    -- already above that, the window is full below it and max_top cannot lower `top`.
+    if lnum <= count + 1 - height then
+      return top
+    end
     return math.min(top, max_top(count, height))
   end
 
@@ -343,15 +361,9 @@ function M.new(opts)
     local count = vim.api.nvim_buf_line_count(buf)
     local height = vim.api.nvim_win_get_height(win)
 
-    if not t.lnum then
-      vim.api.nvim_win_call(win, function()
-        vim.fn.winrestview({ topline = 1, lnum = 1, col = 0, leftcol = 0, skipcol = 0, curswant = 0 })
-      end)
-      return
-    end
-
-    if t.lnum > count then
-      -- Beyond what was loaded (a truncated big file): say nothing rather than mark the wrong line.
+    -- No target line, or one beyond what was loaded (a truncated big file): show the top and
+    -- mark nothing rather than mark the wrong line.
+    if not t.lnum or t.lnum > count then
       vim.api.nvim_win_call(win, function()
         vim.fn.winrestview({ topline = 1, lnum = 1, col = 0, leftcol = 0, skipcol = 0, curswant = 0 })
       end)
@@ -529,10 +541,11 @@ function M.new(opts)
       if alive() then
         pcall(vim.api.nvim_win_close, win, true)
       end
-      win, win_cfg, last_sig = nil, nil, nil
+      win, win_cfg, last_sig, shown_title = nil, nil, nil, nil
       return
     end
     win_cfg = c
+    shown_title = nil
     if alive() then
       vim.api.nvim_win_set_config(win, c) -- drops the title, the next show() sets it again
       style_win()
@@ -558,7 +571,7 @@ function M.new(opts)
     end
     if target.kind == "file" and target.path then
       -- A file that is open in an editor buffer is shown from there: unsaved edits count.
-      local nr = M.loaded_buf(target.path)
+      local nr = loaded_buf(target.path)
       if nr then
         target = vim.tbl_extend("force", target, { kind = "buf", bufnr = nr })
       end
@@ -662,7 +675,7 @@ function M.new(opts)
       return false
     end
     -- Real screen position (the layout may be relative to a window, not the editor).
-    local edge = win_cfg.border == "none" and 0 or 1
+    local edge = util.border_edge(win_cfg.border)
     local pos = vim.api.nvim_win_get_position(win)
     local top, left = pos[1] + 1 - edge, pos[2] + 1 - edge -- 1-based, border included
     return row >= top

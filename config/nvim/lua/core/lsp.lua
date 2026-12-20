@@ -92,12 +92,6 @@ function M.on_attach(fn)
   attach_handlers[#attach_handlers + 1] = fn
 end
 
---- Format the buffer without blocking the editor.
----@param opts? table passed to vim.lsp.buf.format
-function M.format(opts)
-  vim.lsp.buf.format(vim.tbl_extend("force", { async = true }, opts or {}))
-end
-
 function M.setup()
   vim.diagnostic.config(config.get().lsp.diagnostics)
 
@@ -109,7 +103,7 @@ function M.setup()
         return
       end
       local max = config.get().lsp.max_bytes
-      if max and vim.api.nvim_buf_get_offset(ev.buf, vim.api.nvim_buf_line_count(ev.buf)) > max then
+      if max and util.buf_bytes(ev.buf) > max then
         vim.schedule(function()
           if vim.api.nvim_buf_is_valid(ev.buf) then
             pcall(vim.lsp.buf_detach_client, ev.buf, client.id)

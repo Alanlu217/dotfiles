@@ -6,12 +6,6 @@ local util = require("core.util")
 
 local M = {}
 
----@param path string
----@param action string
-local function open_file(path, action)
-  vim.cmd(("%s %s"):format(action, vim.fn.fnameescape(path)))
-end
-
 --- Prompt action: close the picker and browse the directory of the selected file.
 ---@param resolve fun(item: string): string absolute path of the item
 ---@return core.picker.Action[]
@@ -48,7 +42,7 @@ function M.files(opts)
       respect_ignore = cfg.respect_ignore,
     }),
     on_select = function(item, action)
-      open_file(vim.fs.joinpath(root, item), action)
+      util.open_file(vim.fs.joinpath(root, item), action)
     end,
     preview = function(item)
       return { kind = "file", path = vim.fs.joinpath(root, item) }
@@ -72,7 +66,6 @@ function M.buffers()
     end
   end
 
-  local cmds = { edit = "buffer", split = "sbuffer", vsplit = "vertical sbuffer", tabedit = "tab sbuffer" }
   ui.open({
     title = "Buffers",
     id = "buffers",
@@ -80,7 +73,7 @@ function M.buffers()
     on_select = function(item, action)
       local nr = tonumber(item:match("^%[(%d+)%]"))
       if nr and vim.api.nvim_buf_is_valid(nr) then
-        vim.cmd(("%s %d"):format(cmds[action], nr))
+        vim.cmd(("%s %d"):format(util.BUFFER_CMDS[action], nr))
       end
     end,
     preview = function(item)
@@ -102,7 +95,7 @@ function M.recent()
     id = "recent",
     matcher = matcher.from_list(items),
     on_select = function(item, action)
-      open_file(vim.fn.fnamemodify(item, ":p"), action)
+      util.open_file(vim.fn.fnamemodify(item, ":p"), action)
     end,
     preview = function(item)
       return { kind = "file", path = vim.fn.fnamemodify(item, ":p") }

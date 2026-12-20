@@ -18,6 +18,8 @@ local M = {}
 ---@field cancel? fun() optional: the query changed while filter() was running
 ---@field hint? string optional: short note shown next to the count (e.g. a search mode)
 
+--- An empty, still loading matcher: the shell that every kind shares. Matchers that are ready
+--- at once (live grep, workspace symbols) set `loading = false` and replace what they need.
 ---@return core.Matcher
 local function new()
   local m = { loading = true, truncated = false, disposed = false }
@@ -47,6 +49,8 @@ local function new()
   end
   return m
 end
+
+M.new = new
 
 local SLICE = 20000 -- items ranked per event-loop turn
 
@@ -187,10 +191,6 @@ local function lua_scan(m, root, opts, done)
 
   vim.schedule(step)
 end
-
---- Pure-Lua walk, for consumers that need the plain file list (grep fallback).
---- `m` only needs a `disposed` field.
-M.lua_scan = lua_scan
 
 ---@param items string[]
 ---@return core.Matcher

@@ -63,7 +63,7 @@ function M.start(buf)
   if ft == "" or vim.bo[buf].buftype ~= "" or vim.tbl_contains(cfg.disable, ft) then
     return false
   end
-  if vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) > cfg.max_bytes then
+  if util.buf_bytes(buf) > cfg.max_bytes then
     return false
   end
 

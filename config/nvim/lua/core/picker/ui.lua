@@ -13,15 +13,12 @@ local util = require("core.util")
 local M = {}
 
 local NS = vim.api.nvim_create_namespace("core.picker")
-local WINHL = "Normal:PickerNormal,FloatBorder:PickerBorder,FloatTitle:PickerTitle"
-local HIGHLIGHTS = {
-  PickerNormal = "NormalFloat",
-  PickerBorder = "FloatBorder",
-  PickerTitle = "FloatTitle",
+local WINHL = util.FLOAT_WINHL
+local HIGHLIGHTS = vim.tbl_extend("error", util.FLOAT_HL, {
   PickerSelection = "PmenuSel",
   PickerPreviewLine = "CursorLine",
   PickerPreviewMatch = "Search",
-}
+})
 
 -- { top-left, top, top-right, right, bottom-right, bottom, bottom-left, left }
 -- "solid" borders are blank cells, so a top edge on the list plus a bottom edge
@@ -44,7 +41,7 @@ end
 local function layout(cfg, pcfg)
   local with_preview = pcfg ~= nil
   local border = util.border(cfg.border)
-  local edge = border == "none" and 0 or 1
+  local edge = util.border_edge(border)
   local solid = border == "solid"
 
   local ui_height = util.text_bottom()
@@ -208,10 +205,8 @@ function M.open(spec)
     if closed or not previewer then
       return
     end
-    timer = timer or vim.uv.new_timer()
     local elapsed = (vim.uv.hrtime() - last_preview) / 1e6
-    timer:stop()
-    timer:start(math.max(0, math.ceil(pcfg.debounce - elapsed)), 0, vim.schedule_wrap(update_preview))
+    timer = util.debounce(timer, math.max(0, math.ceil(pcfg.debounce - elapsed)), update_preview)
   end
 
   -- Rendering ---------------------------------------------------------------
@@ -257,10 +252,8 @@ function M.open(spec)
     sel = #results > 0 and 1 or 0
 
     -- Best match first, so a short list stays pinned under the prompt.
-    local lines = vim.list_slice(results)
-
     vim.bo[list_buf].modifiable = true
-    vim.api.nvim_buf_set_lines(list_buf, 0, -1, false, lines)
+    vim.api.nvim_buf_set_lines(list_buf, 0, -1, false, results)
     vim.bo[list_buf].modifiable = false
 
     -- Start from the top; a stale topline from a previous list would hide the best match.

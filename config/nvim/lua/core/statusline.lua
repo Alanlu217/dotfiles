@@ -91,9 +91,6 @@ end
 ---@param buf integer
 ---@return string
 local function lsp_progress(buf)
-  if not (vim.lsp and vim.lsp.status) then
-    return ""
-  end
   local ok, text = pcall(vim.lsp.status)
   if not ok or type(text) ~= "string" or text == "" then
     return ""

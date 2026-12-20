@@ -116,13 +116,13 @@ map("n", "<leader>H", function() require("core.gitsigns").preview_hunk() end, { 
 -- current buffer. Skips special buffers (terminals, help, picker).
 local function toggle_readonly()
   if vim.bo.buftype ~= "" then
-    vim.notify("Not a normal file buffer", vim.log.levels.WARN)
+    require("core.util").notify("Not a normal file buffer", vim.log.levels.WARN)
     return
   end
   local ro = vim.bo.modifiable -- currently editable -> make it read-only
   vim.bo.readonly = ro
   vim.bo.modifiable = not ro
-  vim.notify(ro and "Buffer: read-only" or "Buffer: writable")
+  require("core.util").notify(ro and "Buffer: read-only" or "Buffer: writable")
 end
 
 map("n", "<leader>ur", toggle_readonly, { desc = "Toggle read-only (buffer)" })

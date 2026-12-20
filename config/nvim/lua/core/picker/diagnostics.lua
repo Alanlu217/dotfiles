@@ -19,7 +19,7 @@ local RANGE_HL = {
   [severity.INFO] = "DiagnosticUnderlineInfo",
   [severity.HINT] = "DiagnosticUnderlineHint",
 }
-local CMDS = { edit = "buffer", split = "sbuffer", vsplit = "vertical sbuffer", tabedit = "tab sbuffer" }
+local CMDS = util.BUFFER_CMDS
 
 ---@param buf integer
 ---@return string
@@ -84,10 +84,15 @@ function M.open(opts)
   local only_current = opts and opts.buffer
   local source = only_current and vim.api.nvim_get_current_buf() or nil
 
-  local entries = {}
+  local entries, names = {}, {} ---@type table[], table<integer, string>
   for _, d in ipairs(vim.diagnostic.get(source)) do
     if vim.api.nvim_buf_is_valid(d.bufnr) then
-      entries[#entries + 1] = { diag = d, name = buf_name(d.bufnr) }
+      local name = names[d.bufnr]
+      if not name then
+        name = buf_name(d.bufnr)
+        names[d.bufnr] = name
+      end
+      entries[#entries + 1] = { diag = d, name = name }
     end
   end
   if #entries == 0 then
@@ -118,10 +123,7 @@ function M.open(opts)
     local message = (tostring(d.message):gsub("%s+", " "))
     local label = ("%s  %s  %s%s"):format(LETTER[d.severity] or "?", where, message, origin(d))
 
-    seen[label] = (seen[label] or 0) + 1
-    if seen[label] > 1 then
-      label = ("%s (%d)"):format(label, seen[label])
-    end
+    label = util.unique_label(seen, label, "%s (%d)")
     labels[#labels + 1] = label
     lookup[label] = d
   end

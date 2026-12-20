@@ -99,14 +99,27 @@ local function indent_modeline(lines)
     return false
   end
   local span, n = vim.o.modelines, #lines
-  for i, line in ipairs(lines) do
-    local near_edge = i <= span or i > n - span
-    if near_edge and (line:find("[vV]im?:") or line:find("%sex:")) then
+  ---@param line string
+  local function sets_indent(line)
+    if line:find("[vV]im?:") or line:find("%sex:") then
       for _, pattern in ipairs(MODELINE_INDENT_OPTS) do
         if line:find(pattern) then
           return true
         end
       end
+    end
+    return false
+  end
+  -- Lines 1..span and n-span+1..n, each looked at once.
+  local head = math.min(span, n)
+  for i = 1, head do
+    if sets_indent(lines[i]) then
+      return true
+    end
+  end
+  for i = math.max(head + 1, n - span + 1), n do
+    if sets_indent(lines[i]) then
+      return true
     end
   end
   return false

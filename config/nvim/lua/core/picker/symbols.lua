@@ -17,7 +17,7 @@ local M = {}
 ---@field range? lsp.Range
 ---@field enc string offset encoding of the client that returned it
 
-local JUMP_CMDS = { edit = nil, split = "split", vsplit = "vsplit", tabedit = "tab split" }
+local JUMP_CMDS = { split = "split", vsplit = "vsplit", tabedit = "tab split" }
 
 --- Flatten DocumentSymbol trees, SymbolInformation and WorkspaceSymbol lists.
 ---@param symbols table[]
@@ -94,10 +94,7 @@ local function labels_for(syms, with_path, lookup, limit)
       break
     end
     local text = label(sym, with_path)
-    seen[text] = (seen[text] or 0) + 1
-    if seen[text] > 1 then
-      text = ("%s [%d]"):format(text, seen[text])
-    end
+    text = util.unique_label(seen, text, "%s [%d]")
     labels[#labels + 1] = text
     lookup[text] = sym
   end
@@ -183,13 +180,10 @@ end
 ---@return core.Matcher
 local function workspace_matcher(buf, clients, lookup)
   local last = 0
-  local m = { loading = false, truncated = false, disposed = false }
+  local m = matcher.new()
+  m.loading = false
   m.count = function()
     return last
-  end
-  m.subscribe = function() end
-  m.dispose = function()
-    m.disposed = true
   end
   m.filter = function(query, limit, cb)
     local pending, syms = #clients, {}
