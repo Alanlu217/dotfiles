@@ -96,6 +96,8 @@ end
 
 ---@class core.picker.Control
 ---@field query fun(): string current prompt text
+---@field selected fun(): string? the highlighted item
+---@field close fun() close the picker (counts as dismissed)
 ---@field set_matcher fun(matcher: core.Matcher) swap the list being searched; the old matcher is disposed
 
 ---@class core.picker.Action
@@ -404,6 +406,10 @@ function M.open(spec)
   -- Source-specific keys. `ctl.set_matcher` swaps the list in place (same prompt, same windows).
   local ctl = {
     query = query,
+    selected = function()
+      return results[sel]
+    end,
+    close = close,
     set_matcher = function(new)
       if closed or new == matcher then
         return

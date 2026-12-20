@@ -24,6 +24,12 @@ map({ "n", "v" }, "<leader>D", function() require("core.picker").buffer_diagnost
   { desc = "Pick diagnostics (buffer)" })
 map({ "n", "v" }, "<leader>k", function() require("core.picker").keymaps() end, { desc = "Pick keymaps" })
 
+-- File browser (lua/core/files). e: at the current file, E: at the working directory.
+-- Inside it: - parent, <CR>/<C-s>/<C-v>/<C-t> open, gcl/gct/gcg lcd/tcd/cd, g? lists the rest.
+-- <leader>f/g (picker), <leader>x/X (terminal) and <leader>oa (save project) use its directory.
+map("n", "<leader>e", function() require("core.files").here() end, { desc = "File browser (at file)" })
+map("n", "<leader>E", function() require("core.files").cwd() end, { desc = "File browser (working directory)" })
+
 -- Projects (lua/core/projects.lua) ------------------------------------------
 -- <leader>o rather than <leader>p, which would delay the clipboard paste below.
 -- In the picker <C-t> opens the project in a new tab, <C-s>/<C-v> in a split.

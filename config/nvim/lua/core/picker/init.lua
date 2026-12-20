@@ -13,9 +13,20 @@ function M.open(spec)
   require("core.picker.ui").open(spec)
 end
 
+--- Root a picker at the directory shown in the file browser when opened from one.
+---@param opts? { root?: string }
+---@return { root?: string }
+local function with_root(opts)
+  opts = opts or {}
+  if not opts.root then
+    opts = vim.tbl_extend("force", opts, { root = require("core.files").current_dir() })
+  end
+  return opts
+end
+
 ---@param opts? { root?: string }
 function M.files(opts)
-  require("core.picker.sources").files(opts)
+  require("core.picker.sources").files(with_root(opts))
 end
 
 function M.buffers()
@@ -25,7 +36,7 @@ end
 --- Live grep over the files under `root` (default: cwd).
 ---@param opts? { root?: string }
 function M.grep(opts)
-  require("core.picker.grep").open(opts)
+  require("core.picker.grep").open(with_root(opts))
 end
 
 function M.recent()

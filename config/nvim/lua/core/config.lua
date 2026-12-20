@@ -60,6 +60,7 @@ M.defaults = {
       split = { "<C-s>" },
       vsplit = { "<C-v>" },
       tab = { "<C-t>" },
+      browse = { "<C-e>" }, -- files / recent: open the file browser at the selected entry
       preview_toggle = { "<tab>" },
       preview_down = { "<A-d>" },
       preview_up = { "<A-u>" },
@@ -70,7 +71,36 @@ M.defaults = {
   projects = {
     file = vim.fs.joinpath(vim.fn.stdpath("data"), "projects.json"),
     scope = "global",   -- default scope for :Project: "global" (:cd) | "tab" (:tcd) | "window" (:lcd)
-    open_files = false, -- open the file picker in the project after switching
+    open_files = false, -- after switching open the file picker (true) or the file browser ("browser") in the project
+  },
+
+  -- Editable file browser (core.files). Global keys (<leader>e / <leader>E) are in lua/user/keymaps.lua.
+  -- Opened from the browser, <leader>f / g / x / X / oa act on the browsed directory.
+  files = {
+    hidden = true,        -- show dotfiles (toggled with the `hidden` key)
+    confirm = true,       -- list the planned changes and ask before applying (creating alone never asks)
+    colors = true,        -- colour names by kind (FilesDirectory/File/Executable/Link/LinkDir/LinkBroken/Special) and show link targets
+    hijack_netrw = true,  -- `nvim some/dir` and :edit dir open the browser
+    -- Floating preview of the entry under the cursor; unset values come from picker.preview.
+    preview = { enabled = true, width = 0.5, min_columns = 80, debounce = 40 },
+    keys = {                 -- buffer-local, normal mode
+      open = { "<CR>" },
+      split = { "<C-s>" },
+      vsplit = { "<C-v>" },
+      tab = { "<C-t>" },
+      parent = { "-" },
+      lcd = { "gcl" },       -- :lcd to the browsed directory (window)
+      tcd = { "gct" },       -- :tcd (tab)
+      cd = { "gcg" },        -- :cd (global)
+      hidden = { "g." },
+      refresh = { "<C-l>" },
+      preview_toggle = { "<Tab>" },
+      preview_down = { "<A-d>" },
+      preview_up = { "<A-u>" },
+      yank_path = { "gy" },
+      system_open = { "gx" },
+      help = { "g?" },
+    },
   },
 
   terminal = {

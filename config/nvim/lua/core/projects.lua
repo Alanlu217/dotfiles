@@ -176,7 +176,10 @@ local function enter(p, scope)
   p.used = os.time()
   save()
   util.notify(("Project '%s' (%s)"):format(p.name, scope))
-  if cfg().open_files then
+  local open = cfg().open_files
+  if open == "browser" then
+    require("core.files").open(p.path)
+  elseif open then
     require("core.picker").files({ root = p.path })
   end
 end
@@ -211,8 +214,9 @@ function M.switch(scope)
 end
 
 --- Save a directory as a project.
----@param path? string default: the current working directory
+---@param path? string default: the directory shown in the file browser, else the working directory
 function M.add(path)
+  path = (path and path ~= "") and path or require("core.files").current_dir()
   local root = normalize((path and path ~= "") and path or vim.uv.cwd())
   if vim.fn.isdirectory(root) == 0 then
     util.notify("Not a directory: " .. root, vim.log.levels.ERROR)

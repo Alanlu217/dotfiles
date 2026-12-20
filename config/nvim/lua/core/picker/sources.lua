@@ -12,6 +12,28 @@ local function open_file(path, action)
   vim.cmd(("%s %s"):format(action, vim.fn.fnameescape(path)))
 end
 
+--- Prompt action: close the picker and browse the directory of the selected file.
+---@param resolve fun(item: string): string absolute path of the item
+---@return core.picker.Action[]
+local function browse_actions(resolve)
+  return {
+    {
+      keys = config.get().picker.keys.browse or {},
+      fn = function(ctl)
+        local item = ctl.selected()
+        if not item then
+          return
+        end
+        local path = resolve(item)
+        ctl.close()
+        vim.schedule(function()
+          require("core.files").open(vim.fs.dirname(path), { cursor = vim.fs.basename(path) })
+        end)
+      end,
+    },
+  }
+end
+
 ---@param opts? { root?: string }
 function M.files(opts)
   local cfg = config.get().picker
@@ -31,6 +53,9 @@ function M.files(opts)
     preview = function(item)
       return { kind = "file", path = vim.fs.joinpath(root, item) }
     end,
+    actions = browse_actions(function(item)
+      return vim.fs.joinpath(root, item)
+    end),
   })
 end
 
@@ -82,6 +107,9 @@ function M.recent()
     preview = function(item)
       return { kind = "file", path = vim.fn.fnamemodify(item, ":p") }
     end,
+    actions = browse_actions(function(item)
+      return vim.fn.fnamemodify(item, ":p")
+    end),
   })
 end
 

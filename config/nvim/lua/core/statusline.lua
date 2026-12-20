@@ -149,6 +149,9 @@ local function file_name(buf)
   if name == "" then
     return bt == "" and "[No Name]" or ("[%s]"):format(bt)
   end
+  if name:sub(1, 8) == "files://" then
+    return "files: " .. vim.fn.fnamemodify(name:sub(9), ":~:.")
+  end
   return vim.fn.fnamemodify(name, ":~:.")
 end
 

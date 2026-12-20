@@ -61,13 +61,22 @@ function M.open(where)
   if where == "float" then
     return M.toggle_float()
   end
+  -- From the file browser a new shell starts in the browsed directory.
+  local dir = require("core.files").current_dir()
   if where == "right" then
     vim.cmd(("botright vertical %dnew"):format(size(cfg.right_width, vim.o.columns)))
   elseif where == "bottom" then
     local rows = util.area().height
     vim.cmd(("botright %dnew"):format(size(cfg.bottom_height, rows)))
   end
-  vim.cmd.terminal()
+  if dir then
+    if where == "full" then
+      vim.cmd.enew()
+    end
+    vim.fn.jobstart(vim.o.shell, { term = true, cwd = dir })
+  else
+    vim.cmd.terminal()
+  end
 end
 
 ---@param win integer
@@ -208,6 +217,7 @@ end
 
 --- Toggle the current tab's floating terminal. The shell survives while hidden.
 function M.toggle_float()
+  local dir = require("core.files").current_dir()
   local float = tab_float()
   if float_valid(float) then
     vim.api.nvim_win_hide(float.win)
@@ -222,7 +232,7 @@ function M.toggle_float()
   vim.wo[float.win].winhighlight = "NormalFloat:Normal"
 
   if vim.bo[float.buf].buftype ~= "terminal" then
-    vim.fn.jobstart(vim.o.shell, { term = true })
+    vim.fn.jobstart(vim.o.shell, { term = true, cwd = dir })
   end
   vim.cmd.startinsert()
 end
