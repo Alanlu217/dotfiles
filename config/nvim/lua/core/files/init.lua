@@ -19,6 +19,7 @@ local M = {}
 
 local SCHEME = "files://"
 local NS = vim.api.nvim_create_namespace("core.files")
+local NS_DIFF = vim.api.nvim_create_namespace("core.files.diff")
 local WINHL = "Normal:PickerNormal,FloatBorder:PickerBorder,FloatTitle:PickerTitle"
 
 local bufs = {} ---@type table<integer, { dir: string, ids: integer[] }>
@@ -119,6 +120,7 @@ local function render(buf, cursor)
   vim.bo[buf].undolevels = levels
 
   M.colorize(buf)
+  M.diff_marks()
 
   for win, k in pairs(keep) do
     if vim.api.nvim_win_is_valid(win) then
@@ -156,6 +158,17 @@ local function define_highlights()
   for name, link in pairs(links) do
     vim.api.nvim_set_hl(0, name, { link = link, default = true })
   end
+  -- Line-number colours for pending edits: the same groups as core.gitsigns. When git signs are not
+  -- active (no repo, or loaded later) they are defined here; `default` lets gitsigns override them.
+  local fallback = {
+    CoreGitSignAdd = { "Added", "#98c379" },
+    CoreGitSignChange = { "Changed", "#e5c07b" },
+    CoreGitSignDelete = { "Removed", "#e06c75" },
+  }
+  for name, f in pairs(fallback) do
+    local from = vim.api.nvim_get_hl(0, { name = f[1], link = false })
+    vim.api.nvim_set_hl(0, name, { fg = from.fg or f[2], default = true })
+  end
   -- A link to a directory: the link colour, bold.
   local special = vim.api.nvim_get_hl(0, { name = "Special", link = false })
   vim.api.nvim_set_hl(0, "FilesLinkDir", vim.tbl_extend("force", special, { bold = true, default = true }))
@@ -189,6 +202,94 @@ function M.colorize(buf)
           hl_mode = "combine",
         })
       end
+    end
+  end
+end
+
+--- Colour the line numbers of every browser buffer by what :w would do with the line, like git
+--- signs: new line / extra copy = add, renamed or moved in = change; a gap where an entry was
+--- deleted (or moved out) = delete, on the line that took its place. Compares against the ids
+--- rendered for each buffer, so it matches plan.build.
+function M.diff_marks()
+  local list = {}
+  for buf in pairs(bufs) do
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_clear_namespace(buf, NS_DIFF, 0, -1)
+      list[#list + 1] = buf
+    end
+  end
+  if not cfg().diff_numbers then
+    return
+  end
+  table.sort(list)
+
+  -- Where every id appears: in buffer order, then line order (the order plan.build uses).
+  local lines_of, seen = {}, {} ---@type table<integer, string[]>, table<integer, { buf: integer, lnum: integer, dst: string }[]>
+  for _, buf in ipairs(list) do
+    lines_of[buf] = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    for lnum, line in ipairs(lines_of[buf]) do
+      local id, name = plan.parse(line)
+      if id and plan.get(id) and name ~= "" then
+        name = name:gsub("/+$", "")
+        seen[id] = seen[id] or {}
+        table.insert(seen[id], { buf = buf, lnum = lnum, dst = vim.fs.normalize(vim.fs.joinpath(bufs[buf].dir, name)) })
+      end
+    end
+  end
+
+  -- Per id one occurrence stays or moves (the one still at its path, else the first); the rest are copies.
+  local kind = {} ---@type table<integer, table<integer, "add"|"change">>
+  for _, buf in ipairs(list) do
+    kind[buf] = {}
+  end
+  for id, occ in pairs(seen) do
+    local path = plan.get(id).path
+    local primary = 1
+    for i, o in ipairs(occ) do
+      if o.dst == path then
+        primary = i
+        break
+      end
+    end
+    for i, o in ipairs(occ) do
+      if i ~= primary then
+        kind[o.buf][o.lnum] = "add"
+      elseif o.dst ~= path then
+        kind[o.buf][o.lnum] = "change"
+      end
+    end
+  end
+
+  for _, buf in ipairs(list) do
+    local marks, lines = kind[buf], lines_of[buf]
+    local first = {} ---@type table<integer, integer> id -> first line in this buffer
+    for lnum, line in ipairs(lines) do
+      local id, name = plan.parse(line)
+      if name ~= "" then
+        if not (id and plan.get(id)) then
+          marks[lnum] = "add"
+        elseif not first[id] then
+          first[id] = lnum
+        end
+      end
+    end
+    -- Entries rendered here that no line carries any more.
+    local prev = 0 -- line of the nearest surviving entry above
+    for _, id in ipairs(bufs[buf].ids) do
+      if first[id] then
+        prev = first[id]
+      elseif plan.get(id) then
+        local at = math.min(prev + 1, #lines)
+        if not marks[at] then
+          marks[at] = "delete"
+        end
+      end
+    end
+    for lnum, k in pairs(marks) do
+      vim.api.nvim_buf_set_extmark(buf, NS_DIFF, lnum - 1, 0, {
+        number_hl_group = "CoreGitSign" .. k:sub(1, 1):upper() .. k:sub(2),
+        priority = 100,
+      })
     end
   end
 end
@@ -313,9 +414,6 @@ end
 local WIN_OPTS = {
   conceallevel = 3,
   concealcursor = "nvic",
-  number = false,
-  relativenumber = false,
-  signcolumn = "no",
   cursorline = true,
   wrap = false,
   list = false,
@@ -586,6 +684,18 @@ local function setup_keys(buf)
     local st = wins[vim.api.nvim_get_current_win()]
     if st and st.pv then st.pv.page(-1) end
   end, "preview page up")
+  -- The preview float can't be focused, so the wheel is routed by pointer position.
+  for dir, key in pairs({ up = "<ScrollWheelUp>", down = "<ScrollWheelDown>", left = "<ScrollWheelLeft>", right = "<ScrollWheelRight>" }) do
+    vim.keymap.set({ "n", "i" }, key, function()
+      local st = wins[vim.api.nvim_get_current_win()]
+      local pos = vim.fn.getmousepos()
+      if st and st.pv and st.pv.contains(pos.screenrow, pos.screencol) then
+        st.pv.wheel(dir)
+      else
+        vim.api.nvim_feedkeys(vim.keycode(key), "n", false)
+      end
+    end, { buffer = buf, silent = true, desc = "files: wheel over the preview scrolls it" })
+  end
   map(buf, k.yank_path, function()
     local e = entry_under_cursor()
     local path = e and e.path or here()
@@ -769,6 +879,7 @@ function M.setup()
     callback = function(a)
       if bufs[a.buf] then
         M.colorize(a.buf)
+        M.diff_marks()
       end
     end,
   })

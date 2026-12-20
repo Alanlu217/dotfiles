@@ -661,11 +661,14 @@ function M.new(opts)
     if not alive() then
       return false
     end
+    -- Real screen position (the layout may be relative to a window, not the editor).
     local edge = win_cfg.border == "none" and 0 or 1
-    return row > win_cfg.row
-      and row <= win_cfg.row + win_cfg.height + 2 * edge
-      and col > win_cfg.col
-      and col <= win_cfg.col + win_cfg.width + 2 * edge
+    local pos = vim.api.nvim_win_get_position(win)
+    local top, left = pos[1] + 1 - edge, pos[2] + 1 - edge -- 1-based, border included
+    return row >= top
+      and row < top + vim.api.nvim_win_get_height(win) + 2 * edge
+      and col >= left
+      and col < left + vim.api.nvim_win_get_width(win) + 2 * edge
   end
 
   --- One mouse wheel tick, in the amounts of 'mousescroll'.

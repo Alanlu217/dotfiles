@@ -79,6 +79,7 @@ M.defaults = {
   files = {
     hidden = true,        -- show dotfiles (toggled with the `hidden` key)
     confirm = true,       -- list the planned changes and ask before applying (creating alone never asks)
+    diff_numbers = true,  -- colour line numbers of pending edits like git signs (add / change / delete); false keeps the numbers, drops the colour
     colors = true,        -- colour names by kind (FilesDirectory/File/Executable/Link/LinkDir/LinkBroken/Special) and show link targets
     hijack_netrw = true,  -- `nvim some/dir` and :edit dir open the browser
     -- Floating preview of the entry under the cursor; unset values come from picker.preview.
