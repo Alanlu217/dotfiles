@@ -309,9 +309,18 @@ local function winbar_text(dir)
   return (text:gsub("%%", "%%%%"))
 end
 
+local preview_cfg_cache ---@type { base: table, over: table, value: table }?
+
+--- The picker's preview settings with this browser's overrides; rebuilt only when either changes.
 ---@return table
 local function preview_cfg()
-  return vim.tbl_extend("force", config.get().picker.preview, cfg().preview)
+  local base, over = config.get().picker.preview, cfg().preview
+  local hit = preview_cfg_cache
+  if not hit or hit.base ~= base or hit.over ~= over then
+    hit = { base = base, over = over, value = vim.tbl_extend("force", base, over) }
+    preview_cfg_cache = hit
+  end
+  return hit.value
 end
 
 ---@param win integer
@@ -342,7 +351,7 @@ end
 ---@return core.picker.PreviewTarget
 local function target_for(e)
   if e.type == "directory" then
-    local list = fs.list(e.path, hidden) or {}
+    local list = fs.list(e.path, hidden, true) or {}
     local lines = {}
     for i, item in ipairs(list) do
       if i > 500 then
@@ -378,7 +387,7 @@ function update_preview(win, now)
   if now then
     run()
   else
-    vim.defer_fn(run, preview_cfg().debounce or 40)
+    st.timer = util.debounce(st.timer, preview_cfg().debounce or 40, run)
   end
 end
 
@@ -450,6 +459,11 @@ local function detach(win)
     return
   end
   wins[win] = nil
+  if st.timer then
+    st.timer:stop()
+    st.timer:close()
+    st.timer = nil
+  end
   if st.pv then
     st.pv.dispose()
   end
@@ -790,6 +804,9 @@ function M.cwd()
   M.open(vim.uv.cwd() or ".")
 end
 
+local stale = {} ---@type table<integer, true> browser buffers edited since their marks were drawn
+local refresh_timer ---@type uv.uv_timer_t?
+
 function M.setup()
   define_highlights()
   local group = util.augroup("files")
@@ -869,10 +886,21 @@ function M.setup()
   vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
     group = group,
     callback = function(a)
-      if bufs[a.buf] then
-        M.colorize(a.buf)
-        M.diff_marks()
+      if not bufs[a.buf] then
+        return
       end
+      -- Redone once typing pauses; every keystroke would rebuild all marks of the buffer.
+      stale[a.buf] = true
+      refresh_timer = util.debounce(refresh_timer, 30, function()
+        local list = stale
+        stale = {}
+        for buf in pairs(list) do
+          if bufs[buf] and vim.api.nvim_buf_is_valid(buf) then
+            M.colorize(buf)
+          end
+        end
+        M.diff_marks()
+      end)
     end,
   })
   vim.api.nvim_create_autocmd("ColorScheme", {

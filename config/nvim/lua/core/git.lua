@@ -194,6 +194,15 @@ end
 local ns = vim.api.nvim_create_namespace("core_git_blame")
 local blame_timer ---@type uv.uv_timer_t?
 local token = 0 -- bumped on every cursor move; an answer for an older token is dropped
+local blame_job ---@type vim.SystemObj? the running `git blame`, if any
+
+--- Stop the running blame: its answer would be dropped anyway, so don't let git finish it.
+local function cancel_blame()
+  if blame_job then
+    pcall(blame_job.kill, blame_job, 15)
+    blame_job = nil
+  end
+end
 local shown ---@type { buf: integer, lnum: integer, tick: integer }?
 
 local function global_blame()
@@ -302,17 +311,23 @@ local function request_blame(buf)
     return
   end
 
+  cancel_blame()
   token = token + 1
   local mine = token
   local content = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
   local cmd = { "git", "--no-optional-locks", "-C", root, "blame", "--porcelain" }
   vim.list_extend(cmd, { "-L", lnum .. "," .. lnum, "--contents", "-", "--", vim.api.nvim_buf_get_name(buf) })
 
-  pcall(
+  local job
+  local started
+  started, job = pcall(
     vim.system,
     cmd,
     { text = true, stdin = content, timeout = 5000 },
     vim.schedule_wrap(function(res)
+      if blame_job == job then
+        blame_job = nil
+      end
       -- Dropped when the cursor moved or the buffer changed while git was working.
       if mine ~= token or not vim.api.nvim_buf_is_valid(buf) or buf ~= vim.api.nvim_get_current_buf() then
         return
@@ -337,11 +352,15 @@ local function request_blame(buf)
       end
     end)
   )
+  if started then
+    blame_job = job
+  end
 end
 
 --- Cursor moved (or text changed): drop what is shown and ask again once the cursor rests.
 local function on_move()
   token = token + 1
+  cancel_blame()
   local buf = vim.api.nvim_get_current_buf()
   if not M.active or not M.blame_enabled(buf) then
     if shown then
@@ -456,6 +475,7 @@ function M.setup()
     group = group,
     callback = function()
       token = token + 1
+      cancel_blame()
       clear(vim.api.nvim_get_current_buf())
     end,
   })

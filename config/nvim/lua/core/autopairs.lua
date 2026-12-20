@@ -132,6 +132,9 @@ end
 ---@param closer string
 ---@return integer?
 local function mark_here(buf, s, closer)
+  if not marks[buf] or next(marks[buf]) == nil then
+    return nil
+  end
   local found = vim.api.nvim_buf_get_extmarks(buf, ns, { s.row, s.col }, { s.row, s.col }, {})
   for _, m in ipairs(found) do
     if marks[buf] and marks[buf][m[1]] == closer then
@@ -161,8 +164,8 @@ end
 --- Forget pairs on other lines than the cursor's.
 ---@param buf integer
 local function prune(buf)
-  if not marks[buf] then
-    return
+  if not marks[buf] or next(marks[buf]) == nil then
+    return -- nothing of ours is pending: skip the extmark scan on every cursor move
   end
   local row = vim.api.nvim_win_get_cursor(0)[1] - 1
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, {})) do

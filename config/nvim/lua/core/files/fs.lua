@@ -29,8 +29,10 @@ end
 --- Names with newlines can't be shown and are skipped.
 ---@param dir string
 ---@param hidden boolean
+---@param light? boolean only `name` and `type` are filled in right: no executable bit, no symlink
+---  targets and no broken-link detection (those cost an lstat or readlink per entry)
 ---@return core.files.Entry[]? list, string? err
-function M.list(dir, hidden)
+function M.list(dir, hidden, light)
   local handle, err = uv.fs_scandir(dir)
   if not handle then
     return nil, err
@@ -50,6 +52,11 @@ function M.list(dir, hidden)
       end
       if t == "directory" then
         entry.type, entry.kind = "directory", "directory"
+      elseif t == "link" and light then
+        local st = uv.fs_stat(path)
+        if st and st.type == "directory" then
+          entry.type, entry.kind = "directory", "link-dir"
+        end
       elseif t == "link" then
         entry.target = uv.fs_readlink(path)
         local st = uv.fs_stat(path)
@@ -61,7 +68,7 @@ function M.list(dir, hidden)
           entry.kind = "link"
         end
       elseif t == "file" then
-        local st = uv.fs_lstat(path)
+        local st = not light and uv.fs_lstat(path)
         if st and bit.band(st.mode, 73) ~= 0 then -- any execute bit (0111)
           entry.kind = "executable"
         end

@@ -48,18 +48,19 @@ local function hl(group, text)
   return "%#" .. group .. "#" .. text .. "%*"
 end
 
+local DIAG_ITEMS = {
+  { vim.diagnostic.severity.ERROR, "E", "CoreSlError" },
+  { vim.diagnostic.severity.WARN, "W", "CoreSlWarn" },
+  { vim.diagnostic.severity.INFO, "I", "CoreSlInfo" },
+  { vim.diagnostic.severity.HINT, "H", "CoreSlHint" },
+}
+
 ---@param buf integer
 ---@return string
 local function diagnostics(buf)
   local count = vim.diagnostic.count(buf)
-  local sev = vim.diagnostic.severity
   local out = {}
-  for _, item in ipairs({
-    { sev.ERROR, "E", "CoreSlError" },
-    { sev.WARN, "W", "CoreSlWarn" },
-    { sev.INFO, "I", "CoreSlInfo" },
-    { sev.HINT, "H", "CoreSlHint" },
-  }) do
+  for _, item in ipairs(DIAG_ITEMS) do
     local n = count[item[1]]
     if n and n > 0 then
       out[#out + 1] = hl(item[3], item[2] .. n)
@@ -91,11 +92,11 @@ end
 ---@param buf integer
 ---@return string
 local function lsp_progress(buf)
+  if lsp_names(buf) == "" then
+    return "" -- no client attached (the cached check): skip building the status text
+  end
   local ok, text = pcall(vim.lsp.status)
   if not ok or type(text) ~= "string" or text == "" then
-    return ""
-  end
-  if #vim.lsp.get_clients({ bufnr = buf }) == 0 then
     return ""
   end
   return hl("CoreSlDim", esc(vim.trim(text:sub(1, 40))))
@@ -135,6 +136,8 @@ local function git_section(buf)
   return text
 end
 
+local name_cache = {} ---@type table<integer, { name: string, bt: string, text: string }> dropped on :cd
+
 ---@param buf integer
 ---@return string
 local function file_name(buf)
@@ -146,10 +149,29 @@ local function file_name(buf)
   if name == "" then
     return bt == "" and "[No Name]" or ("[%s]"):format(bt)
   end
-  if name:sub(1, 8) == "files://" then
-    return "files: " .. vim.fn.fnamemodify(name:sub(9), ":~:.")
+  -- fnamemodify is relative to the working directory, so the text is only kept for the same
+  -- name and buffer type, and forgotten when the directory changes.
+  local hit = name_cache[buf]
+  if hit and hit.name == name and hit.bt == bt then
+    return hit.text
   end
-  return vim.fn.fnamemodify(name, ":~:.")
+  local text
+  if name:sub(1, 8) == "files://" then
+    text = "files: " .. vim.fn.fnamemodify(name:sub(9), ":~:.")
+  else
+    text = vim.fn.fnamemodify(name, ":~:.")
+  end
+  name_cache[buf] = { name = name, bt = bt, text = text }
+  return text
+end
+
+--- Append `item` to `list` unless it is empty.
+---@param list string[]
+---@param item string
+local function push(list, item)
+  if item ~= "" then
+    list[#list + 1] = item
+  end
 end
 
 ---@param win integer
@@ -170,11 +192,11 @@ local function build(win)
   local right = {}
   if current then
     local ft = vim.bo[buf].filetype
-    for _, item in ipairs({ git_section(buf), diagnostics(buf), lsp_progress(buf), lsp_names(buf), ft ~= "" and hl("CoreSlDim", esc(ft)) or "" }) do
-      if item ~= "" then
-        right[#right + 1] = item
-      end
-    end
+    push(right, git_section(buf))
+    push(right, diagnostics(buf))
+    push(right, lsp_progress(buf))
+    push(right, lsp_names(buf))
+    push(right, ft ~= "" and hl("CoreSlDim", esc(ft)) or "")
   end
   right[#right + 1] = "%l:%c"
   if current then
@@ -273,7 +295,13 @@ function M.setup()
   vim.api.nvim_create_autocmd("BufWipeout", {
     group = group,
     callback = function(ev)
-      lsp_cache[ev.buf], git_cache[ev.buf] = nil, nil
+      lsp_cache[ev.buf], git_cache[ev.buf], name_cache[ev.buf] = nil, nil, nil
+    end,
+  })
+  vim.api.nvim_create_autocmd("DirChanged", {
+    group = group,
+    callback = function()
+      name_cache = {}
     end,
   })
 end
