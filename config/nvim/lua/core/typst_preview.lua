@@ -1,24 +1,17 @@
 -- Typst preview through tinymist's LSP commands: no plugin, no websocket client.
 --
---   :TypstPreview         start the preview for this buffer and open it in the
---                         browser (or just reopen it when one is already running)
+--   :TypstPreview         start the preview and open it in the browser (or just reopen it)
 --   :TypstPreviewToggle   start / stop
 --   :TypstPreviewStop
 --   :TypstPreviewSync     scroll the preview to the cursor, once
 --   :TypstPreviewFollow   toggle scrolling the preview as the cursor moves
 --   :TypstPreviewDebug    toggle printing what the preview sends back (jumps)
---   :TypstPreviewTheme [auto|light|dark]
---                         set the preview colours; no argument toggles light <-> dark.
---                         A running preview is restarted (tinymist fixes the colours
---                         when the preview starts).
+--   :TypstPreviewTheme [auto|light|dark]   preview colours, no argument toggles light <-> dark; a running
+--                         preview is restarted (tinymist fixes the colours when it starts)
 --
--- Neovim -> preview: the `tinymist.scrollPreview` command, debounced on cursor moves.
--- Preview -> Neovim: tinymist sends `tinymist/preview/scrollSource` when you click
--- in the preview; the handler below moves the cursor to that source position.
--- Keys live in lua/user/typst.lua.
---
--- The previewed file is the buffer's own file. For a project whose root is another
--- file, set b:typst_main (or g:typst_main) to that file before starting.
+-- Neovim -> preview: `tinymist.scrollPreview`, debounced on cursor moves. Preview -> Neovim: a click sends
+-- `tinymist/preview/scrollSource` and the handler below moves the cursor. Keys: lua/user/typst.lua.
+-- The previewed file is the buffer's own; for a project rooted in another file set b:typst_main (or g:typst_main).
 local config = require("core.config")
 local util = require("core.util")
 
@@ -56,9 +49,7 @@ end
 --- The client running the preview, or nil (and the state is dropped) when it is gone.
 ---@return vim.lsp.Client?
 local function live_client()
-  if not state then
-    return nil
-  end
+  if not state then return nil end
   local client = vim.lsp.get_client_by_id(state.client_id)
   if not client or client:is_stopped() then
     state = nil
@@ -145,23 +136,15 @@ end
 ---@param force? boolean send even when the position has not changed
 function M.sync(force)
   local client = live_client()
-  if not client then
-    return
-  end
+  if not client then return end
   local buf = vim.api.nvim_get_current_buf()
-  if vim.bo[buf].filetype ~= "typst" then
-    return
-  end
+  if vim.bo[buf].filetype ~= "typst" then return end
   local file = vim.api.nvim_buf_get_name(buf)
-  if file == "" then
-    return
-  end
+  if file == "" then return end
 
   local pos = vim.lsp.util.make_position_params(0, client.offset_encoding).position
   local key = ("%s:%d:%d"):format(file, pos.line, pos.character)
-  if key == last_sent and not force then
-    return
-  end
+  if key == last_sent and not force then return end
   last_sent = key
 
   exec(client, "tinymist.scrollPreview", {
@@ -171,9 +154,7 @@ function M.sync(force)
 end
 
 local function schedule_sync()
-  if not state or not is_following() or vim.uv.now() < ignore_until then
-    return
-  end
+  if not state or not is_following() or vim.uv.now() < ignore_until then return end
   timer = util.debounce(timer, cfg().debounce, M.sync)
 end
 
@@ -182,14 +163,10 @@ end
 ---@param p any `{ line, character }` or `{ line, character }` as a list
 ---@return integer? line, integer? col (0-based)
 local function position_of(p)
-  if type(p) ~= "table" then
-    return nil
-  end
+  if type(p) ~= "table" then return nil end
   local line = p.line or p[1]
   local col = p.character or p.column or p.col or p[2]
-  if type(line) ~= "number" then
-    return nil
-  end
+  if type(line) ~= "number" then return nil end
   return line, type(col) == "number" and col or 0
 end
 
@@ -199,9 +176,7 @@ end
 ---@return integer
 local function byte_col(text, col)
   local ok, res = pcall(vim.str_byteindex, text, "utf-16", col)
-  if ok and type(res) == "number" then
-    return res
-  end
+  if ok and type(res) == "number" then return res end
   return math.min(col, #text)
 end
 
@@ -252,9 +227,7 @@ local function on_scroll_source(_, result)
     if debugging then
       notify("scrollSource: " .. vim.inspect(result))
     end
-    if type(result) ~= "table" then
-      return
-    end
+    if type(result) ~= "table" then return end
     local path = result.filepath or result.file or result.uri
     local line, col = position_of(result.start)
     if type(path) ~= "string" or not line then
@@ -284,9 +257,7 @@ function M.open()
     open_url(state.url)
     return
   end
-  if starting then
-    return
-  end
+  if starting then return end
 
   local buf = vim.api.nvim_get_current_buf()
   if vim.bo[buf].filetype ~= "typst" then
@@ -356,9 +327,7 @@ function M.set_theme(value)
   notify("theme " .. value)
 
   local client = live_client()
-  if not client then
-    return
-  end
+  if not client then return end
   kill(client, function()
     vim.schedule(M.open)
   end)
@@ -400,14 +369,11 @@ function M.setup()
   if cfg().follow_insert then
     events[#events + 1] = "CursorMovedI"
   end
-  vim.api.nvim_create_autocmd(events, {
-    group = group,
-    callback = function(ev)
-      if state and vim.bo[ev.buf].filetype == "typst" then
-        schedule_sync()
-      end
-    end,
-  })
+  util.on(group, events, function(ev)
+    if state and vim.bo[ev.buf].filetype == "typst" then
+      schedule_sync()
+    end
+  end)
 
   vim.api.nvim_create_user_command("TypstPreview", M.open, { desc = "Start the typst preview and open it (or reopen it)" })
   vim.api.nvim_create_user_command("TypstPreviewToggle", M.toggle, { desc = "Start / stop the typst preview" })

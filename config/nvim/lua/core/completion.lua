@@ -1,15 +1,12 @@
--- Insert-mode completion on Neovim's own machinery:
---
---   * the menu, fuzzy matching and the documentation popup are 'autocomplete',
---     'complete' and 'completeopt' (set in lua/user/options.lua);
---   * language servers feed it through vim.lsp.completion, enabled per client on attach;
---   * snippets are expanded by vim.snippet.
+-- Insert-mode completion on Neovim's own machinery: the menu, fuzzy matching and documentation popup are
+-- 'autocomplete', 'complete' and 'completeopt' (lua/user/options.lua); language servers feed it through
+-- vim.lsp.completion, enabled per client on attach; snippets are expanded by vim.snippet.
 --
 --   :Completion [on|off|toggle]    switch 'autocomplete' (the menu while typing)
 --
---   require("core.completion").tab() / .s_tab()   keys for <expr> insert mappings:
---       Tab accepts the highlighted entry (the first one when none is highlighted), else
---       jumps to the next snippet stop, else is a plain <Tab>; <S-Tab> goes back.
+--   require("core.completion").tab() / .s_tab()   keys for <expr> insert mappings: Tab accepts the highlighted
+--       entry (the first when none is highlighted), else jumps to the next snippet stop, else is a plain <Tab>;
+--       <S-Tab> goes back
 --   require("core.completion").trigger()          open the menu now
 --
 -- Mechanism only; no options and no keymaps are defined here (see lua/user/).
@@ -21,25 +18,17 @@ local M = {}
 ---@return string
 function M.tab()
   if vim.fn.pumvisible() == 1 then
-    if vim.fn.complete_info({ "selected" }).selected == -1 then
-      return "<C-n><C-y>"
-    end
+    if vim.fn.complete_info({ "selected" }).selected == -1 then return "<C-n><C-y>" end
     return "<C-y>"
   end
-  if vim.snippet.active({ direction = 1 }) then
-    return "<Cmd>lua vim.snippet.jump(1)<CR>"
-  end
+  if vim.snippet.active({ direction = 1 }) then return "<Cmd>lua vim.snippet.jump(1)<CR>" end
   return "<Tab>"
 end
 
 ---@return string
 function M.s_tab()
-  if vim.fn.pumvisible() == 1 then
-    return "<C-p>"
-  end
-  if vim.snippet.active({ direction = -1 }) then
-    return "<Cmd>lua vim.snippet.jump(-1)<CR>"
-  end
+  if vim.fn.pumvisible() == 1 then return "<C-p>" end
+  if vim.snippet.active({ direction = -1 }) then return "<Cmd>lua vim.snippet.jump(-1)<CR>" end
   return "<S-Tab>"
 end
 
@@ -55,20 +44,15 @@ end
 
 function M.setup()
   local cfg = config.get().completion
-  if not cfg.enabled then
-    return
-  end
+  if not cfg.enabled then return end
 
   if cfg.lsp then
-    vim.api.nvim_create_autocmd("LspAttach", {
-      group = util.augroup("completion"),
-      callback = function(ev)
-        local client = vim.lsp.get_client_by_id(ev.data.client_id)
-        if client and client:supports_method("textDocument/completion", ev.buf) then
-          vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
-        end
-      end,
-    })
+    util.on(util.augroup("completion"), "LspAttach", function(ev)
+      local client = vim.lsp.get_client_by_id(ev.data.client_id)
+      if client and client:supports_method("textDocument/completion", ev.buf) then
+        vim.lsp.completion.enable(true, client.id, ev.buf, { autotrigger = true })
+      end
+    end)
   end
 
   vim.api.nvim_create_user_command("Completion", function(o)

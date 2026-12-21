@@ -1,8 +1,5 @@
--- LSP symbol pickers: symbols of the current file, and workspace-wide symbols.
---
--- Document symbols are fetched once, then fuzzy-filtered locally.
--- Workspace symbols are queried from the server on every keystroke (servers
--- filter and rank them; most return little or nothing for an empty query).
+-- LSP symbol pickers: symbols of the current file (fetched once, fuzzy-filtered locally) and workspace-wide
+-- symbols (queried from the server on every keystroke; most servers return little for an empty query).
 local matcher = require("core.picker.matcher")
 local ui = require("core.picker.ui")
 local util = require("core.util")
@@ -90,9 +87,7 @@ end
 local function labels_for(syms, with_path, lookup, limit)
   local labels, seen = {}, {}
   for _, sym in ipairs(syms) do
-    if limit and #labels >= limit then
-      break
-    end
+    if limit and #labels >= limit then break end
     local text = label(sym, with_path)
     text = util.unique_label(seen, text, "%s [%d]")
     labels[#labels + 1] = text
@@ -114,9 +109,7 @@ local function preview_target(sym, buf)
     lnum = sym.range.start.line + 1
     end_lnum = math.min(math.max(sym.range["end"].line + 1, lnum), lnum + MAX_MARKED - 1)
   end
-  if buf then
-    return { kind = "buf", bufnr = buf, lnum = lnum, end_lnum = end_lnum }
-  end
+  if buf then return { kind = "buf", bufnr = buf, lnum = lnum, end_lnum = end_lnum } end
   local scheme = sym.uri:match("^(%a[%w+.-]*):")
   if scheme ~= "file" then
     -- jdt://, zipfile:// and the like have no file to read.
@@ -189,9 +182,7 @@ local function workspace_matcher(buf, clients, lookup)
     local pending, syms = #clients, {}
     local function done()
       pending = pending - 1
-      if pending > 0 or m.disposed then
-        return
-      end
+      if pending > 0 or m.disposed then return end
       local labels = labels_for(syms, true, lookup, limit)
       last = #labels
       cb(labels)

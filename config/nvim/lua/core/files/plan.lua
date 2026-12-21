@@ -50,22 +50,16 @@ end
 ---@return integer? id, string name
 function M.parse(line)
   local id, rest = line:match("^/(%d+) (.*)$")
-  if id then
-    return tonumber(id), rest
-  end
+  if id then return tonumber(id), rest end
   return nil, vim.trim(line)
 end
 
 ---@param name string
 ---@return string? err
 local function check_name(name)
-  if name:sub(1, 1) == "/" then
-    return ("absolute names are not supported: %s"):format(name)
-  end
+  if name:sub(1, 1) == "/" then return ("absolute names are not supported: %s"):format(name) end
   for part in name:gmatch("[^/]+") do
-    if part == "." or part == ".." then
-      return ("'%s' is not allowed in a name: %s"):format(part, name)
-    end
+    if part == "." or part == ".." then return ("'%s' is not allowed in a name: %s"):format(part, name) end
   end
 end
 
@@ -87,17 +81,11 @@ function M.build(bufs)
       if name ~= "" then
         local is_dir = name:sub(-1) == "/"
         name = name:gsub("/+$", "")
-        if name == "" then
-          return nil, "empty name in " .. b.dir
-        end
+        if name == "" then return nil, "empty name in " .. b.dir end
         local bad = check_name(name)
-        if bad then
-          return nil, bad
-        end
+        if bad then return nil, bad end
         local dst = vim.fs.normalize(vim.fs.joinpath(b.dir, name))
-        if claimed[dst] then
-          return nil, ("two entries are named %s"):format(vim.fn.fnamemodify(dst, ":~"))
-        end
+        if claimed[dst] then return nil, ("two entries are named %s"):format(vim.fn.fnamemodify(dst, ":~")) end
         claimed[dst] = true
         if id and registry[id] then
           seen[id] = seen[id] or {}
@@ -131,17 +119,13 @@ function M.build(bufs)
       end
     end
     if dsts[primary] ~= e.path then
-      if not fs.exists(e.path) then
-        return nil, ("source is gone: %s"):format(vim.fn.fnamemodify(e.path, ":~"))
-      end
+      if not fs.exists(e.path) then return nil, ("source is gone: %s"):format(vim.fn.fnamemodify(e.path, ":~")) end
       freed[e.path] = true
       plan.moves[#plan.moves + 1] = { src = e.path, dst = dsts[primary] }
     end
     for i, d in ipairs(dsts) do
       if i ~= primary then
-        if not fs.exists(e.path) then
-          return nil, ("source is gone: %s"):format(vim.fn.fnamemodify(e.path, ":~"))
-        end
+        if not fs.exists(e.path) then return nil, ("source is gone: %s"):format(vim.fn.fnamemodify(e.path, ":~")) end
         plan.copies[#plan.copies + 1] = { src = dsts[primary], dst = d }
       end
     end
@@ -157,27 +141,19 @@ function M.build(bufs)
     if src and util.is_under(dst, src) then
       return ("cannot put %s inside itself"):format(vim.fn.fnamemodify(src, ":~"))
     end
-    if fs.exists(dst) and not freed[dst] then
-      return ("already exists: %s"):format(vim.fn.fnamemodify(dst, ":~"))
-    end
+    if fs.exists(dst) and not freed[dst] then return ("already exists: %s"):format(vim.fn.fnamemodify(dst, ":~")) end
   end
   for _, m in ipairs(plan.moves) do
     local err = check_target(m.src, m.dst)
-    if err then
-      return nil, err
-    end
+    if err then return nil, err end
   end
   for _, c in ipairs(plan.copies) do
     local err = check_target(c.src, c.dst)
-    if err then
-      return nil, err
-    end
+    if err then return nil, err end
   end
   for _, c in ipairs(plan.creates) do
     local err = check_target(nil, c.path)
-    if err then
-      return nil, err
-    end
+    if err then return nil, err end
   end
   return plan
 end
@@ -243,9 +219,7 @@ function M.execute(plan, hooks)
   for _, p in ipairs(plan.deletes) do
     local path = resolve(p)
     local ok, err = fs.delete(path)
-    if not ok then
-      return done, ("delete %s: %s"):format(path, err)
-    end
+    if not ok then return done, ("delete %s: %s"):format(path, err) end
     if hooks.on_delete then
       hooks.on_delete(path)
     end
@@ -273,9 +247,7 @@ function M.execute(plan, hooks)
       local m = table.remove(pending, picked)
       local src, dst = resolve(m.src), resolve_parent(m.dst)
       local ok, err = fs.move(src, dst)
-      if not ok then
-        return done, ("move %s -> %s: %s"):format(src, dst, err)
-      end
+      if not ok then return done, ("move %s -> %s: %s"):format(src, dst, err) end
       applied[#applied + 1] = { src = src, dst = dst }
       if hooks.on_move then
         hooks.on_move(src, dst)
@@ -288,9 +260,7 @@ function M.execute(plan, hooks)
       local src = resolve(m.src)
       local tmp = ("%s.files-tmp-%d"):format(src, tmp_n)
       local ok, err = fs.move(src, tmp)
-      if not ok then
-        return done, ("move %s -> %s: %s"):format(src, tmp, err)
-      end
+      if not ok then return done, ("move %s -> %s: %s"):format(src, tmp, err) end
       applied[#applied + 1] = { src = src, dst = tmp }
       if hooks.on_move then
         hooks.on_move(src, tmp)
@@ -302,18 +272,14 @@ function M.execute(plan, hooks)
   for _, c in ipairs(plan.copies) do
     local src, dst = resolve_parent(c.src), resolve_parent(c.dst)
     local ok, err = fs.copy(src, dst)
-    if not ok then
-      return done, ("copy %s -> %s: %s"):format(src, dst, err)
-    end
+    if not ok then return done, ("copy %s -> %s: %s"):format(src, dst, err) end
     done = done + 1
   end
 
   for _, c in ipairs(plan.creates) do
     local path = resolve_parent(c.path)
     local ok, err = fs.create(path, c.dir)
-    if not ok then
-      return done, ("create %s: %s"):format(path, err)
-    end
+    if not ok then return done, ("create %s: %s"):format(path, err) end
     done = done + 1
   end
   return done

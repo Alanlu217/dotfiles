@@ -1,8 +1,7 @@
--- Keymap picker: search every mapping that applies to the current buffer
--- (buffer-local ones included) by key, description or command, plus the custom set
--- from `picker.keymaps.custom`. <C-b> adds / removes Neovim's own built-in commands
--- (read from the help index, doc/index.txt) so the list stays short until asked.
--- <CR> runs a mapping that works in normal mode; others just show their details.
+-- Keymap picker: every mapping that applies to the current buffer (buffer-local ones included), searched by key,
+-- description or command, plus the custom set from `picker.keymaps.custom`. <C-b> adds / removes Neovim's own
+-- built-in commands (from the help index, doc/index.txt) so the list stays short until asked. <CR> runs a mapping
+-- that works in normal mode; others just show their details.
 local config = require("core.config")
 local matcher = require("core.picker.matcher")
 local ui = require("core.picker.ui")
@@ -53,9 +52,7 @@ end
 ---@return string?
 local function typeable(key)
   local base = key:match("^(.-)%s*{[^}]+}") or key
-  if base:find("%[[^%]]+%]") then
-    return nil
-  end
+  if base:find("%[[^%]]+%]") then return nil end
   local keys = bracket_keys(base)
   return keys ~= "" and keys or nil
 end
@@ -63,15 +60,11 @@ end
 --- Neovim's built-in commands, parsed from the help index once per session.
 ---@return table[]
 local function builtins()
-  if builtin_cache then
-    return builtin_cache
-  end
+  if builtin_cache then return builtin_cache end
   local out = {}
   builtin_cache = out
   local file = io.open(vim.env.VIMRUNTIME .. "/doc/index.txt", "r")
-  if not file then
-    return out
-  end
+  if not file then return out end
   local mode
   local last ---@type table? the row a wrapped description continues
   for line in file:lines() do
@@ -108,12 +101,8 @@ end
 ---@param map table
 ---@return string
 local function describe(map)
-  if map.desc and map.desc ~= "" then
-    return map.desc
-  end
-  if map.rhs and map.rhs ~= "" then
-    return map.rhs
-  end
+  if map.desc and map.desc ~= "" then return map.desc end
+  if map.rhs and map.rhs ~= "" then return map.rhs end
   if map.callback then
     local info = debug.getinfo(map.callback, "S")
     return ("<lua %s:%d>"):format(vim.fn.fnamemodify(info.short_src, ":t"), info.linedefined)
@@ -127,9 +116,7 @@ end
 ---@return string
 local function pretty_lhs(lhs)
   local leader = vim.g.mapleader or "\\"
-  if leader ~= "" and lhs:sub(1, #leader) == leader then
-    return "<leader>" .. lhs:sub(#leader + 1)
-  end
+  if leader ~= "" and lhs:sub(1, #leader) == leader then return "<leader>" .. lhs:sub(#leader + 1) end
   return lhs
 end
 
@@ -166,9 +153,7 @@ local function collect(with_builtin)
   ---@param buffer boolean
   local function add(map, buffer)
     local lhs = map.lhs
-    if lhs:find("^<Plug>") or lhs:find("^<SNR>") then
-      return
-    end
+    if lhs:find("^<Plug>") or lhs:find("^<SNR>") then return end
     local key = table.concat({ buffer and "b" or "g", lhs, map.rhs or "", tostring(map.callback or "") }, "\0")
     local entry = index[key]
     if not entry then
@@ -252,9 +237,7 @@ local function collect(with_builtin)
 
   -- Buffer-local mappings first, then global and custom, built-ins last; by key within each.
   table.sort(entries, function(a, b)
-    if a.source ~= b.source and GROUP[a.source] ~= GROUP[b.source] then
-      return GROUP[a.source] < GROUP[b.source]
-    end
+    if a.source ~= b.source and GROUP[a.source] ~= GROUP[b.source] then return GROUP[a.source] < GROUP[b.source] end
     return a.lhs < b.lhs
   end)
   return entries

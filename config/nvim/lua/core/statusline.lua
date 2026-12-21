@@ -1,16 +1,12 @@
--- Statusline: one function evaluated per window by 'statusline' (%!). This file holds
--- both the mechanism and the layout; edit render() to change what is shown.
+-- Statusline: one function evaluated per window by 'statusline' (%!). This file holds both the mechanism and the
+-- layout; edit render() to change what is shown.
 --
 --   NORMAL  lua/core/git.lua [+]              main ^1 +2 ~3 ?1  E1 W2  lua_ls  lua  12:5  40%
 --
--- The current window gets everything, in colour; other windows only the file name and
--- position, in the plain StatusLineNC colours. The git section comes from core.git
--- (cached, refreshed in the background).
---
--- Colours are taken from the active colorscheme (Function, String, Statement,
--- Diagnostic*, Added, Changed, Comment ...) on top of the StatusLine background, and
--- are recomputed on :colorscheme. The groups are named CoreSl*; override any of them
--- in a ColorScheme autocmd if you want something else.
+-- The current window gets everything, in colour; other windows only the file name and position, in the plain
+-- StatusLineNC colours. The git section comes from core.git (cached). Colours come from the active colorscheme
+-- (Function, String, Statement, Diagnostic*, Added, Changed, Comment ...) over the StatusLine background and are
+-- recomputed on :colorscheme; override the CoreSl* groups in a ColorScheme autocmd.
 local config = require("core.config")
 local util = require("core.util")
 
@@ -75,9 +71,7 @@ local lsp_cache = {} ---@type table<integer, string> buffer -> text; dropped whe
 ---@return string
 local function lsp_names(buf)
   local hit = lsp_cache[buf]
-  if hit then
-    return hit
-  end
+  if hit then return hit end
   local names = {}
   for _, client in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
     names[#names + 1] = client.name
@@ -92,13 +86,9 @@ end
 ---@param buf integer
 ---@return string
 local function lsp_progress(buf)
-  if lsp_names(buf) == "" then
-    return "" -- no client attached (the cached check): skip building the status text
-  end
+  if lsp_names(buf) == "" then return "" end -- no client attached (the cached check): skip building the status text
   local ok, text = pcall(vim.lsp.status)
-  if not ok or type(text) ~= "string" or text == "" then
-    return ""
-  end
+  if not ok or type(text) ~= "string" or text == "" then return "" end
   return hl("CoreSlDim", esc(vim.trim(text:sub(1, 40))))
 end
 
@@ -109,14 +99,10 @@ local git_cache = {} ---@type table<integer, { status: table, text: string }>
 ---@return string
 local function git_section(buf)
   local s = require("core.git").status(buf)
-  if not s then
-    return ""
-  end
+  if not s then return "" end
   -- Every refresh builds a new status table, so identity says whether the text is current.
   local hit = git_cache[buf]
-  if hit and hit.status == s then
-    return hit.text
-  end
+  if hit and hit.status == s then return hit.text end
   local sym = config.get().git.symbols
   local parts = { hl("CoreSlBranch", esc(s.branch)) }
   for _, item in ipairs({
@@ -142,19 +128,13 @@ local name_cache = {} ---@type table<integer, { name: string, bt: string, text: 
 ---@return string
 local function file_name(buf)
   local bt = vim.bo[buf].buftype
-  if bt == "terminal" then
-    return "terminal"
-  end
+  if bt == "terminal" then return "terminal" end
   local name = vim.api.nvim_buf_get_name(buf)
-  if name == "" then
-    return bt == "" and "[No Name]" or ("[%s]"):format(bt)
-  end
+  if name == "" then return bt == "" and "[No Name]" or ("[%s]"):format(bt) end
   -- fnamemodify is relative to the working directory, so the text is only kept for the same
   -- name and buffer type, and forgotten when the directory changes.
   local hit = name_cache[buf]
-  if hit and hit.name == name and hit.bt == bt then
-    return hit.text
-  end
+  if hit and hit.name == name and hit.bt == bt then return hit.text end
   local text
   if name:sub(1, 8) == "files://" then
     text = "files: " .. vim.fn.fnamemodify(name:sub(9), ":~:.")
@@ -266,44 +246,30 @@ local function set_hl()
 end
 
 function M.setup()
-  if not config.get().statusline.enabled then
-    return
-  end
+  if not config.get().statusline.enabled then return end
   vim.o.statusline = [[%!v:lua.require'core.statusline'.render()]]
   set_hl()
 
   local group = util.augroup("statusline")
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_hl })
+  util.on(group, "ColorScheme", set_hl)
   -- Mode, diagnostics, LSP and git are only shown in the current window's statusline, so
   -- redrawing that one is enough (`redrawstatus!` would rebuild every window's).
-  vim.api.nvim_create_autocmd({ "DiagnosticChanged", "ModeChanged", "LspProgress" }, {
-    group = group,
-    callback = function()
+  util.on(group, { "DiagnosticChanged", "ModeChanged", "LspProgress" }, function()
+    vim.cmd("redrawstatus")
+  end)
+  util.on(group, { "LspAttach", "LspDetach" }, function()
+    lsp_cache = {}
+    vim.schedule(function()
+      lsp_cache = {} -- LspDetach fires before the client is gone from get_clients()
       vim.cmd("redrawstatus")
-    end,
-  })
-  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
-    group = group,
-    callback = function()
-      lsp_cache = {}
-      vim.schedule(function()
-        lsp_cache = {} -- LspDetach fires before the client is gone from get_clients()
-        vim.cmd("redrawstatus")
-      end)
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    group = group,
-    callback = function(ev)
-      lsp_cache[ev.buf], git_cache[ev.buf], name_cache[ev.buf] = nil, nil, nil
-    end,
-  })
-  vim.api.nvim_create_autocmd("DirChanged", {
-    group = group,
-    callback = function()
-      name_cache = {}
-    end,
-  })
+    end)
+  end)
+  util.on(group, "BufWipeout", function(ev)
+    lsp_cache[ev.buf], git_cache[ev.buf], name_cache[ev.buf] = nil, nil, nil
+  end)
+  util.on(group, "DirChanged", function()
+    name_cache = {}
+  end)
 end
 
 return M

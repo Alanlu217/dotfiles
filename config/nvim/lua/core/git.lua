@@ -1,21 +1,18 @@
 -- Git without a plugin: repo status for the statusline, and inline blame.
 --
--- Status: `git status --porcelain=v2 --branch` runs in the background (never blocks,
--- never takes the index lock) and is cached per repository. It is refreshed on
--- BufEnter, saving, FocusGained, leaving a terminal and after :!cmd. The statusline
--- shows the branch, ahead/behind and the number of staged (+), modified (~),
--- untracked (?) and conflicted (!) files; symbols are in config.git.symbols.
+-- Status: `git status --porcelain=v2 --branch` runs in the background (never blocks, never takes the index lock),
+-- cached per repository and refreshed on BufEnter, saving, FocusGained, leaving a terminal and after :!cmd. The
+-- statusline shows branch, ahead/behind and the counts of staged (+), modified (~), untracked (?) and conflicted
+-- (!) files; symbols are in config.git.symbols.
 --
--- Blame: the author, age and summary of the commit that last touched the cursor
--- line, as virtual text at the end of the line. The buffer is piped to
--- `git blame --contents -`, so unsaved edits blame correctly (those lines read
--- "Not committed yet"). Off by default; vim.g.git_blame switches it globally and
--- vim.b.git_blame overrides that for one buffer.
+-- Blame: author, age and summary of the commit that last touched the cursor line, as virtual text at the end of
+-- the line. The buffer is piped to `git blame --contents -`, so unsaved lines read "Not committed yet". Off by
+-- default; vim.g.git_blame switches it globally and vim.b.git_blame overrides that for one buffer.
 --
 --   :GitBlameToggle[!] [on|off|toggle|reset]   inline blame; ! = this buffer only
 --   :GitRefresh                                 re-read the status of this repository
 --
---   require("core.git").status(buf?)            { branch, ahead, behind, staged, modified, untracked, conflicts }?
+--   require("core.git").status(buf?)   { branch, ahead, behind, staged, modified, untracked, conflicts }?
 --   require("core.git").blame_enabled(buf?) / .blame_set(value, buf?) / .blame_toggle(buf?)
 --
 -- Mechanism only; no keymaps are defined here (see lua/user/keymaps.lua).
@@ -37,13 +34,9 @@ local roots = {} ---@type table<integer, { name: string, root: string|false }>
 ---@param buf integer
 ---@return string?
 local function buf_root(buf)
-  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then
-    return nil
-  end
+  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" then return nil end
   local name = vim.api.nvim_buf_get_name(buf)
-  if name == "" then
-    return nil
-  end
+  if name == "" then return nil end
   local hit = roots[buf]
   if not hit or hit.name ~= name then
     hit = { name = name, root = vim.fs.root(name, ".git") or false }
@@ -174,14 +167,10 @@ end
 ---@param buf? integer
 ---@return core.git.Status?
 function M.status(buf)
-  if not M.active then
-    return nil
-  end
+  if not M.active then return nil end
   buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
   local root = buf_root(buf)
-  if not root then
-    return nil
-  end
+  if not root then return nil end
   if not cache[root] then
     request_status(root, true)
     return nil
@@ -204,26 +193,6 @@ local function cancel_blame()
   end
 end
 local shown ---@type { buf: integer, lnum: integer, tick: integer }?
-
-local function global_blame()
-  local g = vim.g.git_blame
-  if g == nil then
-    return config.get().git.blame.enabled
-  end
-  return g ~= false
-end
-
---- Is inline blame active for `buf`? (buffer override, else global)
----@param buf? integer
----@return boolean
-function M.blame_enabled(buf)
-  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
-  local b = vim.b[buf].git_blame
-  if b ~= nil then
-    return b ~= false
-  end
-  return global_blame()
-end
 
 ---@param ts integer unix time
 ---@return string
@@ -252,9 +221,7 @@ end
 ---@return { sha: string, author: string, time?: integer, summary: string }?
 local function parse_blame(out)
   local sha = out:match("^(%x+) ")
-  if not sha then
-    return nil
-  end
+  if not sha then return nil end
   return {
     sha = sha,
     author = out:match("\nauthor ([^\n]*)") or "?",
@@ -267,9 +234,7 @@ end
 ---@return string
 local function blame_text(b)
   local cfg = config.get().git.blame
-  if b.sha:match("^0+$") then
-    return cfg.uncommitted
-  end
+  if b.sha:match("^0+$") then return cfg.uncommitted end
   local fields = { author = b.author, time = b.time and relative(b.time) or "", summary = b.summary, sha = b.sha:sub(1, 7) }
   return (cfg.format:gsub("{(%w+)}", fields))
 end
@@ -293,23 +258,15 @@ end
 --- Blame the line under the cursor of the current window and show it.
 ---@param buf integer
 local function request_blame(buf)
-  if not M.active or buf ~= vim.api.nvim_get_current_buf() or not M.blame_enabled(buf) then
-    return
-  end
+  if not M.active or buf ~= vim.api.nvim_get_current_buf() or not M.blame_enabled(buf) then return end
   local root = buf_root(buf)
-  if not root then
-    return
-  end
+  if not root then return end
   local cfg = config.get().git.blame
-  if util.buf_bytes(buf) > cfg.max_bytes then
-    return
-  end
+  if util.buf_bytes(buf) > cfg.max_bytes then return end
 
   local lnum = vim.api.nvim_win_get_cursor(0)[1]
   local tick = vim.api.nvim_buf_get_changedtick(buf)
-  if shown and shown.buf == buf and shown.lnum == lnum and shown.tick == tick then
-    return
-  end
+  if shown and shown.buf == buf and shown.lnum == lnum and shown.tick == tick then return end
 
   cancel_blame()
   token = token + 1
@@ -329,19 +286,13 @@ local function request_blame(buf)
         blame_job = nil
       end
       -- Dropped when the cursor moved or the buffer changed while git was working.
-      if mine ~= token or not vim.api.nvim_buf_is_valid(buf) or buf ~= vim.api.nvim_get_current_buf() then
-        return
-      end
-      if vim.api.nvim_buf_get_changedtick(buf) ~= tick then
-        return
-      end
+      if mine ~= token or not vim.api.nvim_buf_is_valid(buf) or buf ~= vim.api.nvim_get_current_buf() then return end
+      if vim.api.nvim_buf_get_changedtick(buf) ~= tick then return end
       vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
       shown = nil
       -- Untracked files, empty buffers and the like make git fail: show nothing.
       local b = res.code == 0 and parse_blame(res.stdout or "") or nil
-      if not b or lnum > vim.api.nvim_buf_line_count(buf) then
-        return
-      end
+      if not b or lnum > vim.api.nvim_buf_line_count(buf) then return end
       local ok = pcall(vim.api.nvim_buf_set_extmark, buf, ns, lnum - 1, 0, {
         virt_text = { { cfg.prefix .. blame_text(b), "CoreGitBlame" } },
         virt_text_pos = "eol",
@@ -385,18 +336,15 @@ local function after_blame_change()
   end
 end
 
+local blame = util.flag("git_blame", function()
+  return config.get().git.blame.enabled
+end, after_blame_change)
+
+--- Is inline blame active for `buf`? (buffer override, else global)
+M.blame_enabled = blame.enabled
+
 --- Set inline blame: globally, or for `buf` only (nil clears a buffer override).
----@param value boolean?
----@param buf? integer
-function M.blame_set(value, buf)
-  if buf then
-    buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
-    vim.b[buf].git_blame = value
-  else
-    vim.g.git_blame = value
-  end
-  after_blame_change()
-end
+M.blame_set = blame.set
 
 --- Flip inline blame, globally or for `buf` only. Returns the new state.
 ---@param buf? integer
@@ -406,17 +354,8 @@ function M.blame_toggle(buf)
     util.notify("Git is not available (git missing or config.git.enabled is off)", vim.log.levels.WARN)
     return false
   end
-  local value ---@type boolean
-  if buf then
-    buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
-    value = not M.blame_enabled(buf)
-    M.blame_set(value, buf)
-    util.notify("Git blame (buffer): " .. (value and "on" or "off"))
-  else
-    value = not global_blame()
-    M.blame_set(value)
-    util.notify("Git blame (global): " .. (value and "on" or "off"))
-  end
+  local value = blame.toggle(buf)
+  util.notify(("Git blame (%s): %s"):format(buf and "buffer" or "global", value and "on" or "off"))
   return value
 end
 
@@ -425,9 +364,7 @@ end
 function M.setup()
   local cfg = config.get().git
   M.active = cfg.enabled and vim.fn.executable("git") == 1
-  if not M.active then
-    return
-  end
+  if not M.active then return end
   if vim.g.git_blame == nil then
     vim.g.git_blame = cfg.blame.enabled
   end
@@ -438,84 +375,34 @@ function M.setup()
   set_hl()
 
   local group = util.augroup("git")
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_hl })
+  util.on(group, "ColorScheme", set_hl)
 
   -- Status.
-  vim.api.nvim_create_autocmd("BufEnter", {
-    group = group,
-    callback = function(ev)
-      local root = buf_root(ev.buf)
-      if root then
-        request_status(root)
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd({ "BufWritePost", "FocusGained", "ShellCmdPost", "TermLeave", "TermClose" }, {
-    group = group,
-    callback = function(ev)
-      local root = buf_root(vim.api.nvim_get_current_buf()) or buf_root(ev.buf)
-      if root then
-        request_status(root, true)
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    group = group,
-    callback = function(ev)
-      roots[ev.buf] = nil
-    end,
-  })
+  util.on(group, "BufEnter", function(ev)
+    local root = buf_root(ev.buf)
+    if root then
+      request_status(root)
+    end
+  end)
+  util.on(group, { "BufWritePost", "FocusGained", "ShellCmdPost", "TermLeave", "TermClose" }, function(ev)
+    local root = buf_root(vim.api.nvim_get_current_buf()) or buf_root(ev.buf)
+    if root then
+      request_status(root, true)
+    end
+  end)
+  util.on(group, "BufWipeout", function(ev)
+    roots[ev.buf] = nil
+  end)
 
   -- Blame.
-  vim.api.nvim_create_autocmd({ "CursorMoved", "TextChanged", "BufEnter", "InsertLeave" }, {
-    group = group,
-    callback = on_move,
-  })
-  vim.api.nvim_create_autocmd("InsertEnter", {
-    group = group,
-    callback = function()
-      token = token + 1
-      cancel_blame()
-      clear(vim.api.nvim_get_current_buf())
-    end,
-  })
+  util.on(group, { "CursorMoved", "TextChanged", "BufEnter", "InsertLeave" }, on_move)
+  util.on(group, "InsertEnter", function()
+    token = token + 1
+    cancel_blame()
+    clear(vim.api.nvim_get_current_buf())
+  end)
 
-  local toggle_notify = util.notifier("GitBlameToggle")
-  vim.api.nvim_create_user_command("GitBlameToggle", function(o)
-    local arg = o.args
-    if arg ~= "" and arg ~= "on" and arg ~= "off" and arg ~= "toggle" and arg ~= "reset" then
-      toggle_notify("expected on, off, toggle or reset", vim.log.levels.ERROR)
-      return
-    end
-    if arg == "reset" and not o.bang then
-      toggle_notify("reset clears a buffer override, use :GitBlameToggle! reset", vim.log.levels.ERROR)
-      return
-    end
-    local buf = o.bang and vim.api.nvim_get_current_buf() or nil
-    if arg == "" or arg == "toggle" then
-      M.blame_toggle(buf)
-      return
-    end
-    local value ---@type boolean?
-    if arg == "on" then
-      value = true
-    elseif arg == "off" then
-      value = false
-    end
-    M.blame_set(value, buf)
-    if arg == "reset" then
-      util.notify(("Git blame: buffer override cleared (%s)"):format(M.blame_enabled(buf) and "on" or "off"))
-    else
-      util.notify(("Git blame (%s): %s"):format(buf and "buffer" or "global", value and "on" or "off"))
-    end
-  end, {
-    nargs = "?",
-    bang = true,
-    complete = function()
-      return { "on", "off", "toggle", "reset" }
-    end,
-    desc = "Toggle inline git blame (! = this buffer only)",
-  })
+  util.toggle_command("GitBlameToggle", "Toggle inline git blame (! = this buffer only)", "Git blame", blame, M.blame_toggle)
 
   vim.api.nvim_create_user_command("GitRefresh", function()
     local root = buf_root(vim.api.nvim_get_current_buf())

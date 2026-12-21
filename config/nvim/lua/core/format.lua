@@ -1,53 +1,34 @@
--- Formatting: external formatters (stdin -> stdout) with an LSP fallback,
--- format-on-save, and toggles. A small conform.nvim-alike.
---
--- Which formatter runs for which filetype lives in lua/user/format.lua:
+-- Formatting: external formatters (stdin -> stdout) with an LSP fallback and format-on-save.
+-- Formatters are chosen per filetype in lua/user/format.lua:
 --
 --   local format = require("core.format")
---   format.setup_formatters({
---     stylua = { cmd = "stylua", args = { "--stdin-filepath", "$FILENAME", "-" } },
---   })
+--   format.setup_formatters({ stylua = { cmd = "stylua", args = { "--stdin-filepath", "$FILENAME", "-" } } })
 --   format.by_ft({
---     lua = { "stylua" },                                      -- run in order, each feeds the next
+--     lua = { "stylua" },                                         -- run in order, each feeds the next
 --     js  = { "prettierd", "prettier", stop_after_first = true }, -- first one that is installed
 --   })
 --
--- A formatter is { cmd, args?, cwd?, env?, timeout_ms?, exit_codes?, condition? }.
--- It must read the buffer on stdin and write the result to stdout. `args` is a
--- list (or a function(ctx) returning one) in which $FILENAME, $DIRNAME and $EXT
--- are replaced; `cwd` defaults to the file's directory; `condition(ctx)` may veto
--- the formatter for a buffer. ctx = { buf, filename, dirname, ext }. A formatter
--- whose `cmd` is not executable is skipped silently (see :FormatInfo).
+-- A formatter is { cmd, args?, cwd?, env?, timeout_ms?, exit_codes?, condition? } and must read stdin and write
+-- stdout. `args` is a list (or function(ctx)) where $FILENAME, $DIRNAME and $EXT are replaced; `cwd` defaults
+-- to the file's directory; `condition(ctx)` may veto it; ctx = { buf, filename, dirname, ext }. A `cmd` that is
+-- not executable is skipped silently (see :FormatInfo).
 --
--- The result is applied as a minimal line diff, so cursor, marks, folds and
--- extmarks stay where they are, and it is a single undo step. If a formatter
--- fails or times out the buffer is left alone and the error is shown once.
---
--- Nothing here ever blocks the editor. Every format (external formatters and
--- the LSP) runs asynchronously; a newer format of the same buffer cancels the
--- one still running, and the result is dropped when the buffer was edited
--- meanwhile. The LSP path asks one server (first by name) and skips servers
--- that are still starting.
---
--- LSP: config.format.lsp_fallback is "fallback" (default: LSP formats only when
--- no formatter is available for the filetype), "always" (LSP runs after the
+-- The result is applied as a minimal line diff (one undo step; cursor, marks, folds and extmarks stay). A
+-- failing or timed-out formatter leaves the buffer alone and the error is shown once. Nothing blocks the editor:
+-- formats are asynchronous, a newer one cancels the running one of that buffer, and a result is dropped when
+-- the buffer was edited meanwhile. The LSP path asks one server (first by name) and skips starting ones.
+-- config.format.lsp_fallback: "fallback" (default: LSP only when no formatter applies), "always" (after the
 -- formatters) or "never".
 --
--- Format on save runs after the write (BufWritePost): the save is instant, the
--- formatted text arrives a moment later and is written again only if it
--- differs. ":wq" waits at most config.format.quit_wait_ms for a format that is
--- still running. It is on by default; vim.g.format_on_save switches it
--- globally, and vim.b.format_on_save overrides that for one buffer.
+-- Format on save runs after the write (BufWritePost) and writes again only if the text differs; ":wq" waits up
+-- to config.format.quit_wait_ms. vim.g.format_on_save switches it, vim.b.format_on_save overrides per buffer.
 --
---   :Format                      format the buffer; with a range, via LSP
+--   :Format                                  format the buffer (a range goes through the LSP)
 --   :FormatToggle[!] [on|off|toggle|reset]   format on save; ! = this buffer only
---   :FormatInfo                  formatters for this buffer and the toggle state
---   :FormatError                 full text of the last formatter error (failures show one line)
+--   :FormatInfo / :FormatError               formatters and toggle state / full text of the last error
 --
---   require("core.format").format({ buf?, timeout_ms?, quiet?, callback? })
---   require("core.format").running(buf?)   is a format in flight?
---   require("core.format").format_range(first, last)   LSP range formatting
---   require("core.format").enabled(buf?) / .toggle(buf?) / .set(value, buf?)
+--   require("core.format").format({ buf?, timeout_ms?, quiet?, callback? }) / .format_range(first, last)
+--   require("core.format").running(buf?) / .enabled(buf?) / .toggle(buf?) / .set(value, buf?)
 --
 -- Mechanism only; no keymaps are defined here (see lua/user/keymaps.lua).
 local config = require("core.config")
@@ -105,13 +86,9 @@ end
 ---@param ft string
 ---@return table?
 local function entry_for(ft)
-  if M.by_filetype[ft] then
-    return M.by_filetype[ft]
-  end
+  if M.by_filetype[ft] then return M.by_filetype[ft] end
   for _, part in ipairs(vim.split(ft, ".", { plain = true })) do
-    if M.by_filetype[part] then
-      return M.by_filetype[part]
-    end
+    if M.by_filetype[part] then return M.by_filetype[part] end
   end
   return nil
 end
@@ -125,9 +102,7 @@ local function available(spec, ctx)
   end
   if spec.condition then
     local ok, res = pcall(spec.condition, ctx)
-    if not ok or not res then
-      return false, "condition not met"
-    end
+    if not ok or not res then return false, "condition not met" end
   end
   return true
 end
@@ -143,9 +118,7 @@ function M.resolve(buf)
     local spec = M.formatters[name]
     if spec and available(spec, ctx) then
       list[#list + 1] = { name = name, spec = spec }
-      if entry.stop_after_first then
-        break
-      end
+      if entry.stop_after_first then break end
     end
   end
   return list, ctx
@@ -212,12 +185,8 @@ end
 ---@param res vim.SystemCompleted
 ---@return string? out, string? err
 local function outcome(spec, res)
-  if res.code == 124 and (res.signal or 0) ~= 0 then
-    return nil, "timed out"
-  end
-  if vim.tbl_contains(spec.exit_codes or { 0 }, res.code) then
-    return res.stdout or ""
-  end
+  if res.code == 124 and (res.signal or 0) ~= 0 then return nil, "timed out" end
+  if vim.tbl_contains(spec.exit_codes or { 0 }, res.code) then return res.stdout or "" end
   local msg = vim.trim(res.stderr or "")
   return nil, msg ~= "" and msg or ("exit code " .. tostring(res.code))
 end
@@ -235,9 +204,7 @@ local function exec_async(spec, ctx, input, timeout, cb)
   local finished = false
   local timer = assert(vim.uv.new_timer())
   local function finish(out, err)
-    if finished then
-      return
-    end
+    if finished then return end
     finished = true
     timer:stop()
     timer:close()
@@ -283,16 +250,12 @@ local diff = util.diff
 ---@return boolean ok, string? err, boolean? changed
 local function apply(buf, out)
   local old = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-  if out:match("^%s*$") and table.concat(old, "\n"):match("%S") then
-    return false, "formatter produced no output"
-  end
+  if out:match("^%s*$") and table.concat(old, "\n"):match("%S") then return false, "formatter produced no output" end
   local new = vim.split((out:gsub("\n$", "")), "\n", { plain = true })
 
   local a = table.concat(old, "\n") .. "\n"
   local b = table.concat(new, "\n") .. "\n"
-  if a == b then
-    return true, nil, false
-  end
+  if a == b then return true, nil, false end
   local hunks = diff(a, b, { result_type = "indices", algorithm = "histogram" })
   for i = #hunks, 1, -1 do                                -- bottom to top: earlier line numbers stay valid
     local start_a, count_a, start_b, count_b = unpack(hunks[i])
@@ -312,9 +275,7 @@ local last_full ---@type string? full text of the most recent failure (see :Form
 ---@param buf integer
 ---@param msg string
 local function report(buf, msg)
-  if last_error[buf] == msg then
-    return -- the same failure on every save would only be noise
-  end
+  if last_error[buf] == msg then return end -- the same failure on every save would only be noise
   last_error[buf] = msg
   last_full = msg
 
@@ -370,9 +331,7 @@ local function lsp_format(buf, tick, timeout, done)
   local timer = assert(vim.uv.new_timer())
 
   local function finish(...)
-    if finished then
-      return
-    end
+    if finished then return end
     finished = true
     timer:stop()
     timer:close()
@@ -390,22 +349,12 @@ local function lsp_format(buf, tick, timeout, done)
     return vim.lsp.util.make_formatting_params()
   end)
   local ok, rid = client:request("textDocument/formatting", params, function(err, result)
-    if finished then
-      return
-    end
-    if err then
-      return finish(false, nil, client.name .. ": " .. (err.message or "request failed"))
-    end
-    if not tick() then
-      return finish(false)
-    end
-    if not result or #result == 0 then
-      return finish(true, false)
-    end
+    if finished then return end
+    if err then return finish(false, nil, client.name .. ": " .. (err.message or "request failed")) end
+    if not tick() then return finish(false) end
+    if not result or #result == 0 then return finish(true, false) end
     local applied, why = pcall(vim.lsp.util.apply_text_edits, result, buf, client.offset_encoding)
-    if not applied then
-      return finish(false, nil, client.name .. ": " .. tostring(why))
-    end
+    if not applied then return finish(false, nil, client.name .. ": " .. tostring(why)) end
     finish(true, true)
   end, buf)
   if not ok then
@@ -420,9 +369,7 @@ local function lsp_format(buf, tick, timeout, done)
     timeout,
     0,
     vim.schedule_wrap(function()
-      if finished then
-        return
-      end
+      if finished then return end
       if id then
         pcall(client.cancel_request, client, id)
       end
@@ -455,9 +402,7 @@ end
 ---@param buf? integer
 ---@return boolean
 function M.running(buf)
-  if buf then
-    return jobs[buf] ~= nil
-  end
+  if buf then return jobs[buf] ~= nil end
   return next(jobs) ~= nil
 end
 
@@ -478,9 +423,7 @@ function M.format(opts)
   opts = opts or {}
   local cfg = config.get().format
   local buf = opts.buf or vim.api.nvim_get_current_buf()
-  if not vim.api.nvim_buf_is_valid(buf) or not vim.bo[buf].modifiable then
-    return false
-  end
+  if not vim.api.nvim_buf_is_valid(buf) or not vim.bo[buf].modifiable then return false end
   local timeout = opts.timeout_ms or cfg.timeout_ms
   local mode = lsp_mode()
 
@@ -530,18 +473,14 @@ function M.format(opts)
   local function step(i, text)
     local f = list[i]
     if not f then
-      if not alive() then
-        return finish(false)
-      end
+      if not alive() then return finish(false) end
       local ok, err, changed = apply(buf, text)
       if not ok then
         report(buf, err or "failed")
         return finish(false)
       end
       job.tick = vim.api.nvim_buf_get_changedtick(buf) -- our own edit is not "the user typed"
-      if mode == "always" and has_lsp(buf) then
-        return run_lsp(changed)
-      end
+      if mode == "always" and has_lsp(buf) then return run_lsp(changed) end
       return finish(true, changed)
     end
     job.cancel = exec_async(f.spec, ctx, text, timeout, function(out, err)
@@ -567,9 +506,7 @@ end
 --- when an unfinished format would otherwise be lost.
 ---@param buf? integer
 local function wait_pending(buf)
-  if not M.running(buf) then
-    return
-  end
+  if not M.running(buf) then return end
   vim.wait(config.get().format.quit_wait_ms or 500, function()
     return not M.running(buf)
   end, 10)
@@ -596,53 +533,18 @@ end
 
 -- Toggles ---------------------------------------------------------------------------
 
----@return boolean
-local function global_enabled()
-  local g = vim.g.format_on_save
-  if g == nil then
-    return config.get().format.on_save
-  end
-  return g ~= false
-end
+local flag = util.flag("format_on_save", function()
+  return config.get().format.on_save
+end)
 
 --- Is format-on-save active for `buf`? (buffer override, else global)
----@param buf? integer
----@return boolean
-function M.enabled(buf)
-  buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
-  local b = vim.b[buf].format_on_save
-  if b ~= nil then
-    return b ~= false
-  end
-  return global_enabled()
-end
+M.enabled = flag.enabled
 
 --- Set format-on-save: globally, or for `buf` only (nil clears a buffer override).
----@param value boolean?
----@param buf? integer
-function M.set(value, buf)
-  if buf then
-    buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
-    vim.b[buf].format_on_save = value
-  else
-    vim.g.format_on_save = value
-  end
-end
+M.set = flag.set
 
 --- Flip format-on-save, globally or for `buf` only. Returns the new state.
----@param buf? integer
----@return boolean
-function M.toggle(buf)
-  if buf then
-    buf = buf == 0 and vim.api.nvim_get_current_buf() or buf
-    local value = not M.enabled(buf)
-    M.set(value, buf)
-    return value
-  end
-  local value = not global_enabled()
-  M.set(value)
-  return value
-end
+M.toggle = flag.toggle
 
 -- Info --------------------------------------------------------------------------------
 
@@ -681,7 +583,7 @@ function M.info(buf)
   local b = vim.b[buf].format_on_save
   lines[#lines + 1] = ("format on save: %s (global %s%s)"):format(
     M.enabled(buf) and "on" or "off",
-    global_enabled() and "on" or "off",
+    flag.global() and "on" or "off",
     b ~= nil and (", buffer override " .. (b and "on" or "off")) or ""
   )
   return lines
@@ -705,9 +607,7 @@ local writing = {} ---@type table<integer, true> buffers we are writing ourselve
 
 function M.setup()
   local cfg = config.get().format
-  if not cfg.enabled then
-    return
-  end
+  if not cfg.enabled then return end
   if vim.g.format_on_save == nil then
     vim.g.format_on_save = cfg.on_save
   end
@@ -717,61 +617,43 @@ function M.setup()
   -- Format after the write, never before it: the save itself is instant, the
   -- formatted text follows and is written again only if it differs and the
   -- buffer was not edited in between.
-  vim.api.nvim_create_autocmd("BufWritePost", {
-    group = group,
-    callback = guarded(function(ev)
-      local buf = ev.buf
-      if writing[buf] or vim.bo[buf].buftype ~= "" or not M.enabled(buf) then
-        return
-      end
-      if vim.fn.fnamemodify(ev.file, ":p") ~= vim.api.nvim_buf_get_name(buf) then
-        return -- ":w other-file" does not touch this buffer's file
-      end
-      local size = util.buf_bytes(buf)
-      if size > config.get().format.max_bytes then
-        return
-      end
-      M.format({
-        buf = buf,
-        quiet = true,
-        callback = function(ok, changed)
-          if not (ok and changed and vim.api.nvim_buf_is_valid(buf)) then
-            return
-          end
-          writing[buf] = true
-          pcall(vim.api.nvim_buf_call, buf, function()
-            vim.cmd("silent! write")
-          end)
-          writing[buf] = nil
-        end,
-      })
-    end),
-  })
+  util.on(group, "BufWritePost", guarded(function(ev)
+    local buf = ev.buf
+    if writing[buf] or vim.bo[buf].buftype ~= "" or not M.enabled(buf) then return end
+    if vim.fn.fnamemodify(ev.file, ":p") ~= vim.api.nvim_buf_get_name(buf) then
+      return -- ":w other-file" does not touch this buffer's file
+    end
+    local size = util.buf_bytes(buf)
+    if size > config.get().format.max_bytes then return end
+    M.format({
+      buf = buf,
+      quiet = true,
+      callback = function(ok, changed)
+        if not (ok and changed and vim.api.nvim_buf_is_valid(buf)) then return end
+        writing[buf] = true
+        pcall(vim.api.nvim_buf_call, buf, function()
+          vim.cmd("silent! write")
+        end)
+        writing[buf] = nil
+      end,
+    })
+  end))
 
   -- ":wq" writes, then leaves: give the format that just started a moment to land.
-  vim.api.nvim_create_autocmd("QuitPre", {
-    group = group,
-    callback = guarded(function(ev)
-      if #vim.fn.win_findbuf(ev.buf) <= 1 then
-        wait_pending(ev.buf)
-      end
-    end),
-  })
-  vim.api.nvim_create_autocmd("VimLeavePre", {
-    group = group,
-    callback = guarded(function()
-      wait_pending()
-    end),
-  })
+  util.on(group, "QuitPre", guarded(function(ev)
+    if #vim.fn.win_findbuf(ev.buf) <= 1 then
+      wait_pending(ev.buf)
+    end
+  end))
+  util.on(group, "VimLeavePre", guarded(function()
+    wait_pending()
+  end))
 
-  vim.api.nvim_create_autocmd({ "BufWipeout", "BufUnload" }, {
-    group = group,
-    callback = function(ev)
-      cancel_job(ev.buf)
-      last_error[ev.buf] = nil
-      writing[ev.buf] = nil
-    end,
-  })
+  util.on(group, { "BufWipeout", "BufUnload" }, function(ev)
+    cancel_job(ev.buf)
+    last_error[ev.buf] = nil
+    writing[ev.buf] = nil
+  end)
 
   vim.api.nvim_create_user_command("Format", function(o)
     if o.range > 0 then
@@ -781,52 +663,7 @@ function M.setup()
     end
   end, { range = true, desc = "Format the buffer (a range goes through the LSP)" })
 
-  local toggle_notify = util.notifier("FormatToggle")
-  vim.api.nvim_create_user_command("FormatToggle", function(o)
-    local arg = o.args
-    local value ---@type boolean?
-    if arg == "on" then
-      value = true
-    elseif arg == "off" then
-      value = false
-    elseif arg ~= "" and arg ~= "toggle" and arg ~= "reset" then
-      toggle_notify("expected on, off, toggle or reset", vim.log.levels.ERROR)
-      return
-    end
-    if arg == "reset" and not o.bang then
-      toggle_notify("reset clears a buffer override, use :FormatToggle! reset", vim.log.levels.ERROR)
-      return
-    end
-
-    if o.bang then
-      local buf = vim.api.nvim_get_current_buf()
-      if arg == "reset" then
-        M.set(nil, buf)
-        util.notify(("Format on save: buffer override cleared (%s)"):format(M.enabled(buf) and "on" or "off"))
-        return
-      end
-      if value == nil then
-        value = M.toggle(buf)
-      else
-        M.set(value, buf)
-      end
-      util.notify("Format on save (buffer): " .. (value and "on" or "off"))
-    else
-      if value == nil then
-        value = M.toggle()
-      else
-        M.set(value)
-      end
-      util.notify("Format on save (global): " .. (value and "on" or "off"))
-    end
-  end, {
-    nargs = "?",
-    bang = true,
-    complete = function()
-      return { "on", "off", "toggle", "reset" }
-    end,
-    desc = "Toggle format on save (! = this buffer only)",
-  })
+  util.toggle_command("FormatToggle", "Toggle format on save (! = this buffer only)", "Format on save", flag)
 
   vim.api.nvim_create_user_command("FormatError", function()
     util.notify(last_full and ("format:\n" .. last_full) or "format: no error recorded")

@@ -78,7 +78,9 @@ function M.check()
   if not pv.enabled then
     vim.health.info("preview pane disabled (picker.preview.enabled)")
   else
-    vim.health.ok(("preview pane on for editors >= %d columns; %d files cached per picker"):format(pv.min_columns, pv.cache))
+    vim.health.ok(
+      ("preview beside the list from %d columns, above it from %d lines; %d files cached per picker"):format(pv.min_columns, pv.min_lines, pv.cache)
+    )
     local tsc = require("core.config").get().treesitter
     if not tsc.enabled then
       vim.health.info("treesitter disabled: previews use regex syntax")

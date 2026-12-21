@@ -25,9 +25,7 @@ local CMDS = util.BUFFER_CMDS
 ---@return string
 local function buf_name(buf)
   local name = vim.api.nvim_buf_get_name(buf)
-  if name == "" then
-    return ("[No Name %d]"):format(buf)
-  end
+  if name == "" then return ("[No Name %d]"):format(buf) end
   return (vim.fn.fnamemodify(name, ":~:."):gsub("[\r\n]", " "))
 end
 
@@ -48,9 +46,7 @@ end
 ---@param d vim.Diagnostic
 ---@param action "edit"|"split"|"vsplit"|"tabedit"
 local function jump(d, action)
-  if not vim.api.nvim_buf_is_valid(d.bufnr) then
-    return
-  end
+  if not vim.api.nvim_buf_is_valid(d.bufnr) then return end
   vim.cmd(("%s %d"):format(CMDS[action], d.bufnr))
   local last = vim.api.nvim_buf_line_count(0)
   local lnum = math.min(d.lnum + 1, last)
@@ -103,15 +99,9 @@ function M.open(opts)
   -- Most severe first, then by file and position.
   table.sort(entries, function(a, b)
     local x, y = a.diag, b.diag
-    if x.severity ~= y.severity then
-      return (x.severity or 99) < (y.severity or 99)
-    end
-    if a.name ~= b.name then
-      return a.name < b.name
-    end
-    if x.lnum ~= y.lnum then
-      return x.lnum < y.lnum
-    end
+    if x.severity ~= y.severity then return (x.severity or 99) < (y.severity or 99) end
+    if a.name ~= b.name then return a.name < b.name end
+    if x.lnum ~= y.lnum then return x.lnum < y.lnum end
     return x.col < y.col
   end)
 

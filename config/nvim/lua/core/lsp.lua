@@ -1,9 +1,8 @@
--- Thin layer over Neovim's built-in LSP client (vim.lsp.config / vim.lsp.enable).
--- Mechanism only: which servers to run and which keys to bind live in lua/user/lsp.lua.
+-- Thin layer over Neovim's built-in LSP client (vim.lsp.config / vim.lsp.enable). Mechanism only: which servers
+-- to run and which keys to bind live in lua/user/lsp.lua.
 --
--- Neovim >= 0.11 already binds: K (hover), grn (rename), gra (code action),
--- grr (references), gri (implementation), gO (symbols), [d / ]d (diagnostics),
--- and <C-s> in insert mode (signature help).
+-- Neovim >= 0.11 already binds K (hover), grn (rename), gra (code action), grr (references), gri (implementation),
+-- gO (symbols), [d / ]d (diagnostics) and <C-s> in insert mode (signature help).
 local config = require("core.config")
 local util = require("core.util")
 
@@ -17,21 +16,14 @@ M.missing = {}
 local attach_handlers = {} ---@type (fun(client: vim.lsp.Client, buf: integer))[]
 
 --- Pick the workspace root for a buffer.
----
---- Never use $HOME or / as a project root. A stray ~/.git (a dotfiles repo) would
---- otherwise make a server index the whole home directory.
----
---- When no usable marker is found the server still starts, so a loose file works
---- ("single file mode"): the root falls back to the file's own directory, or to no
---- root at all when that directory is $HOME or /. Set `single_file = false` on a
---- server's config to require a real project instead.
----@param cfg vim.lsp.Config
+--- Pick the workspace root for a buffer. Never $HOME or /: a stray ~/.git (a dotfiles repo) would make a server
+--- index the whole home directory. With no usable marker the server still starts ("single file mode") with the
+--- file's own directory as root, or no root when that is $HOME or /. `single_file = false` on a server's
+--- config requires a real project instead.
 ---@return vim.lsp.Config
 local function guard_root(cfg)
   local markers = cfg.root_markers
-  if cfg.root_dir or type(markers) ~= "table" then
-    return cfg
-  end
+  if cfg.root_dir or type(markers) ~= "table" then return cfg end
   local single_file = cfg.single_file ~= false
   local home = vim.fs.normalize(vim.uv.os_homedir() or "~")
 
@@ -44,17 +36,11 @@ local function guard_root(cfg)
     -- root_dir takes precedence over root_markers, so the markers are only read here.
     root_dir = function(bufnr, on_dir)
       local root = vim.fs.root(bufnr, markers)
-      if root and usable(root) then
-        return on_dir(root)
-      end
-      if not single_file or vim.bo[bufnr].buftype ~= "" then
-        return
-      end
+      if root and usable(root) then return on_dir(root) end
+      if not single_file or vim.bo[bufnr].buftype ~= "" then return end
       local name = vim.api.nvim_buf_get_name(bufnr)
       -- Only real files: skip scratch buffers and URI-style names (oil://, fugitive://, ...).
-      if name == "" or name:find("^%w[%w+.-]*://") then
-        return
-      end
+      if name == "" or name:find("^%w[%w+.-]*://") then return end
       local dir = vim.fs.dirname(vim.fs.normalize(vim.fn.fnamemodify(name, ":p")))
       on_dir(dir and usable(dir) and dir or nil)
     end,
@@ -95,28 +81,23 @@ end
 function M.setup()
   vim.diagnostic.config(config.get().lsp.diagnostics)
 
-  vim.api.nvim_create_autocmd("LspAttach", {
-    group = util.augroup("lsp"),
-    callback = function(ev)
-      local client = vim.lsp.get_client_by_id(ev.data.client_id)
-      if not client then
-        return
-      end
-      local max = config.get().lsp.max_bytes
-      if max and util.buf_bytes(ev.buf) > max then
-        vim.schedule(function()
-          if vim.api.nvim_buf_is_valid(ev.buf) then
-            pcall(vim.lsp.buf_detach_client, ev.buf, client.id)
-          end
-        end)
-        util.notify(("LSP: %s skipped for this file (larger than %d KB)"):format(client.name, max / 1024))
-        return
-      end
-      for _, fn in ipairs(attach_handlers) do
-        fn(client, ev.buf)
-      end
-    end,
-  })
+  util.on(util.augroup("lsp"), "LspAttach", function(ev)
+    local client = vim.lsp.get_client_by_id(ev.data.client_id)
+    if not client then return end
+    local max = config.get().lsp.max_bytes
+    if max and util.buf_bytes(ev.buf) > max then
+      vim.schedule(function()
+        if vim.api.nvim_buf_is_valid(ev.buf) then
+          pcall(vim.lsp.buf_detach_client, ev.buf, client.id)
+        end
+      end)
+      util.notify(("LSP: %s skipped for this file (larger than %d KB)"):format(client.name, max / 1024))
+      return
+    end
+    for _, fn in ipairs(attach_handlers) do
+      fn(client, ev.buf)
+    end
+  end)
 
   vim.api.nvim_create_user_command("LspInfo", function()
     local lines = {}
@@ -137,9 +118,7 @@ function M.setup()
   if vim.fn.exists(":lsp") ~= 2 then
     --- Names of the servers attached to the current buffer, or the one given.
     local function target_names(arg)
-      if arg and arg ~= "" then
-        return { arg }
-      end
+      if arg and arg ~= "" then return { arg } end
       local names = {}
       for _, client in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
         names[#names + 1] = client.name

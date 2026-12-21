@@ -4,9 +4,7 @@ local M = {}
 ---@param dir "h"|"j"|"k"|"l"
 ---@param amount? integer
 function M.resize(dir, amount)
-  if vim.api.nvim_win_get_config(0).relative ~= "" then
-    return
-  end
+  if vim.api.nvim_win_get_config(0).relative ~= "" then return end
   amount = amount or 2
   local horizontal = dir == "h" or dir == "l"
   local toward_after = dir == "l" or dir == "j" -- right / down

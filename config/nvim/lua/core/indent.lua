@@ -1,21 +1,17 @@
 -- Smart indentation: three small things on top of Neovim's own indent scripts.
 --
---   1. Detect each file's indent style (tabs, or N spaces) from its content, so a
---      4-space or tab-indented file is edited the way it is written. Only the buffer's
---      'expandtab', 'shiftwidth' and 'softtabstop' change. Skipped when the file has
---      an indent modeline or EditorConfig sets the style; modelines and EditorConfig
---      always win. Empty or unclear files keep your defaults.
---   2. <CR> between any auto pair opens the block:  {|}  ->  {, an indented line, }
+--   1. Detect each file's indent style (tabs, or N spaces) from its content, changing only 'expandtab',
+--      'shiftwidth' and 'softtabstop'. Skipped when the file has an indent modeline or EditorConfig sets the
+--      style (they always win); empty or unclear files keep your defaults.
+--   2. <CR> between an auto pair opens the block:  {|}  ->  {, an indented line, }
 --      (brackets, quotes and typst's $; the pairs and filetype rules are autopairs.*)
---   3. <CR> after an opening bracket indents the next line in filetypes that have no
---      indent script of their own (no 'indentexpr', 'cindent' or 'lisp'). Never in
---      strings, comments or prose filetypes.
+--   3. <CR> after an opening bracket indents the next line in filetypes with no indent script of their own
+--      (no 'indentexpr', 'cindent' or 'lisp'). Never in strings, comments or prose filetypes.
 --
---   :IndentDetect       detect again for this buffer (also overrides modelines)
---   :IndentInfo         what is in effect and what was detected
---                       (vim.b.indent_detect = false opts a buffer out)
+--   :IndentDetect   detect again for this buffer (also overrides modelines)
+--   :IndentInfo     what is in effect and what was detected (vim.b.indent_detect = false opts a buffer out)
 --
---   require("core.indent").enter()    keys for an Insert mode <CR> mapping; "<CR>" when it has nothing to add
+--   require("core.indent").enter()   keys for an Insert mode <CR> mapping; "<CR>" when it has nothing to add
 --   require("core.indent").detect(buf, force?)
 --
 -- Mechanism only; no keymaps are defined here (see lua/user/keymaps.lua).
@@ -71,18 +67,14 @@ function M.detect_lines(lines, sizes, min_votes)
     end
   end
 
-  if tabs >= min_votes and tabs >= spaces then
-    return { kind = "tabs", votes = tabs }
-  end
+  if tabs >= min_votes and tabs >= spaces then return { kind = "tabs", votes = tabs } end
   local best, best_votes = nil, 0
   for width, n in pairs(votes) do
     if n > best_votes or (n == best_votes and best and width < best) then
       best, best_votes = width, n
     end
   end
-  if best and best_votes >= min_votes then
-    return { kind = "spaces", width = best, votes = best_votes }
-  end
+  if best and best_votes >= min_votes then return { kind = "spaces", width = best, votes = best_votes } end
   return nil
 end
 
@@ -95,17 +87,13 @@ local MODELINE_INDENT_OPTS = {
 ---@param lines string[]
 ---@return boolean
 local function indent_modeline(lines)
-  if not vim.o.modeline then
-    return false
-  end
+  if not vim.o.modeline then return false end
   local span, n = vim.o.modelines, #lines
   ---@param line string
   local function sets_indent(line)
     if line:find("[vV]im?:") or line:find("%sex:") then
       for _, pattern in ipairs(MODELINE_INDENT_OPTS) do
-        if line:find(pattern) then
-          return true
-        end
+        if line:find(pattern) then return true end
       end
     end
     return false
@@ -113,14 +101,10 @@ local function indent_modeline(lines)
   -- Lines 1..span and n-span+1..n, each looked at once.
   local head = math.min(span, n)
   for i = 1, head do
-    if sets_indent(lines[i]) then
-      return true
-    end
+    if sets_indent(lines[i]) then return true end
   end
   for i = math.max(head + 1, n - span + 1), n do
-    if sets_indent(lines[i]) then
-      return true
-    end
+    if sets_indent(lines[i]) then return true end
   end
   return false
 end
@@ -143,9 +127,7 @@ end
 ---@param found? core.indent.Found
 ---@return string
 local function describe(found)
-  if not found then
-    return "unclear"
-  end
+  if not found then return "unclear" end
   return found.kind == "tabs" and "tabs" or (found.width .. " spaces")
 end
 
@@ -155,16 +137,10 @@ end
 ---@return core.indent.Found? found
 function M.detect(buf, force)
   local d = cfg().detect
-  if not force and not d.enabled then
-    return nil
-  end
-  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" or not vim.bo[buf].modifiable then
-    return nil
-  end
+  if not force and not d.enabled then return nil end
+  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "" or not vim.bo[buf].modifiable then return nil end
   if not force then
-    if vim.b[buf].indent_detect == false or vim.tbl_contains(d.ignore, vim.bo[buf].filetype) then
-      return nil
-    end
+    if vim.b[buf].indent_detect == false or vim.tbl_contains(d.ignore, vim.bo[buf].filetype) then return nil end
     local ec = vim.b[buf].editorconfig
     if type(ec) == "table" and (ec.indent_style or ec.indent_size or ec.tab_width) then
       return nil -- EditorConfig already decided
@@ -172,9 +148,7 @@ function M.detect(buf, force)
   end
 
   local lines = vim.api.nvim_buf_get_lines(buf, 0, d.max_lines, false)
-  if not force and indent_modeline(lines) then
-    return nil
-  end
+  if not force and indent_modeline(lines) then return nil end
   local found = M.detect_lines(lines, d.sizes, d.min_votes)
   if found then
     M.apply(buf, found)
@@ -191,13 +165,9 @@ function M._fix_inner()
   pcall(function()
     local row = vim.api.nvim_win_get_cursor(0)[1]
     local line = vim.api.nvim_get_current_line()
-    if line:find("%S") then
-      return
-    end
+    if line:find("%S") then return end
     local want = vim.fn.indent(row + 1) + vim.fn.shiftwidth()
-    if vim.fn.indent(row) >= want then
-      return
-    end
+    if vim.fn.indent(row) >= want then return end
     local ws
     if vim.bo.expandtab then
       ws = (" "):rep(want)
@@ -216,25 +186,17 @@ end
 local function wants_opener_indent(before, after)
   local o = cfg().openers
   local bo = vim.bo
-  if not o.enabled or bo.indentexpr ~= "" or bo.cindent or bo.lisp then
-    return false
-  end
-  if vim.tbl_contains(o.skip, bo.filetype) or after:find("%S") then
-    return false
-  end
+  if not o.enabled or bo.indentexpr ~= "" or bo.cindent or bo.lisp then return false end
+  if vim.tbl_contains(o.skip, bo.filetype) or after:find("%S") then return false end
   local opener = before:match("([%(%[{])%s*$")
-  if not opener or (opener == "{" and bo.smartindent) then
-    return false -- 'smartindent' already indents after a {
-  end
+  if not opener or (opener == "{" and bo.smartindent) then return false end -- 'smartindent' already indents after a {
   return context.at_cursor() == nil
 end
 
 ---@return string
 local function enter_keys()
   local bo = vim.bo
-  if bo.buftype ~= "" or not bo.modifiable then
-    return CR
-  end
+  if bo.buftype ~= "" or not bo.modifiable then return CR end
   local pos = vim.api.nvim_win_get_cursor(0)
   local line = vim.api.nvim_get_current_line()
   local before, after = line:sub(1, pos[2]), line:sub(pos[2] + 1)
@@ -251,9 +213,7 @@ local function enter_keys()
       end
     end
   end
-  if wants_opener_indent(before, after) then
-    return CR .. "<C-t>"
-  end
+  if wants_opener_indent(before, after) then return CR .. "<C-t>" end
   return CR
 end
 
@@ -269,16 +229,11 @@ function M.setup()
 
   -- BufWinEnter, not BufReadPost: by then filetype plugins, modelines and EditorConfig
   -- have run, so detection only fills in what nobody decided explicitly.
-  vim.api.nvim_create_autocmd("BufWinEnter", {
-    group = group,
-    callback = function(ev)
-      if vim.b[ev.buf].indent_checked then
-        return
-      end
-      vim.b[ev.buf].indent_checked = true
-      pcall(M.detect, ev.buf)
-    end,
-  })
+  util.on(group, "BufWinEnter", function(ev)
+    if vim.b[ev.buf].indent_checked then return end
+    vim.b[ev.buf].indent_checked = true
+    pcall(M.detect, ev.buf)
+  end)
 
   -- :ReloadConfig runs setup() again with files already open.
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do

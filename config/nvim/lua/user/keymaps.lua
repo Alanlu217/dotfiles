@@ -54,13 +54,10 @@ local function toggle_float() require("core.terminal").toggle_float() end
 map({ "n", "i", "t", "v" }, "<C-/>", toggle_float, { desc = "Terminal (floating)" })
 map({ "n", "i", "t", "v" }, "<C-_>", toggle_float, { desc = "Terminal (floating)" })
 
--- Completion --------------------------------------------------------------
--- The menu is Neovim's own (lua/core/completion.lua): <Up>/<Down>/<C-n>/<C-p> move,
--- <C-y> accepts, <C-e> closes. <Tab> accepts the highlighted entry (the first when none
--- is), else jumps to the next snippet stop; <S-Tab> goes back. <CR> is always a newline.
--- <CR>: the smart newline of core.indent (opens {|} into a block, indents after an
--- opening bracket where nothing else does). It closes an open menu first and never
--- accepts a completion.
+-- The menu is Neovim's own (lua/core/completion.lua): <Up>/<Down>/<C-n>/<C-p> move, <C-y> accepts, <C-e> closes.
+-- <Tab> accepts the highlighted entry (the first when none is), else jumps to the next snippet stop; <S-Tab> goes
+-- back. <CR> is the smart newline of core.indent (opens {|} into a block, indents after an opening bracket where
+-- nothing else does): it closes an open menu first and never accepts a completion.
 map("i", "<CR>", function()
   local close = vim.fn.pumvisible() == 1 and "<C-e>" or ""
   return close .. require("core.indent").enter()

@@ -1,17 +1,12 @@
--- Git signs: added / changed / deleted lines in the sign column (and the line number),
--- a small gitsigns.nvim-alike without the plugin.
+-- Git signs: added / changed / deleted lines in the sign column (and the line number), a small
+-- gitsigns.nvim-alike.   +  added   ~  changed   _  lines deleted below   -  lines deleted above the first line
 --
---   +  added line            ~  changed line
---   _  lines deleted below   -  lines deleted above the first line
+-- The buffer is diffed against the *index* (`git show :./file`), so staged changes stop showing after `git add`,
+-- like `git diff`. The index copy is read in the background on enter, save, focus return and after a terminal
+-- or :!cmd; edits are diffed in-process (vim.diff) shortly after typing stops, so the signs follow unsaved
+-- changes. Untracked, non-ignored files show as fully added (config.git.signs.untracked).
 --
--- The buffer is diffed against the *index* (`git show :./file`), so staged changes
--- stop showing once you `git add` them, like `git diff`. The index copy is read in
--- the background when a buffer is entered, saved, or after focus returns / a
--- terminal or :!cmd ran; edits are diffed in-process (vim.diff) a moment after you
--- stop typing, so the signs follow unsaved changes. Untracked files, if not
--- ignored, show as fully added (config.git.signs.untracked).
---
---   :GitSignsToggle        signs on / off (vim.g.git_signs)
+--   :GitSignsToggle   signs on / off (vim.g.git_signs)
 --
 --   require("core.gitsigns").next_hunk() / .prev_hunk() / .preview_hunk() / .toggle()
 --
@@ -50,9 +45,7 @@ local HL = { add = "CoreGitSignAdd", change = "CoreGitSignChange", delete = "Cor
 ---@return boolean
 function M.enabled()
   local g = vim.g.git_signs
-  if g == nil then
-    return config.get().git.signs.enabled
-  end
+  if g == nil then return config.get().git.signs.enabled end
   return g ~= false
 end
 
@@ -119,9 +112,7 @@ end
 ---@param buf integer
 local function update(buf)
   local s = state[buf]
-  if not s or not vim.api.nvim_buf_is_valid(buf) then
-    return
-  end
+  if not s or not vim.api.nvim_buf_is_valid(buf) then return end
   if not M.enabled() or s.base == nil then
     clear(buf)
     return
@@ -129,9 +120,7 @@ local function update(buf)
 
   -- TextChangedI and the TextChanged after leaving Insert mode report the same text.
   local tick = vim.api.nvim_buf_get_changedtick(buf)
-  if s.tick == tick then
-    return
-  end
+  if s.tick == tick then return end
 
   local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   local text = table.concat(lines, "\n")
@@ -156,9 +145,7 @@ end
 ---@param buf integer
 local function schedule_update(buf)
   local s = state[buf]
-  if not s then
-    return
-  end
+  if not s then return end
   s.timer = util.debounce(s.timer, config.get().git.signs.delay, function()
     update(buf)
   end)
@@ -182,9 +169,7 @@ local function load_base(buf)
 
   local function finish(base)
     s.loading = false
-    if state[buf] ~= s or not vim.api.nvim_buf_is_valid(buf) then
-      return
-    end
+    if state[buf] ~= s or not vim.api.nvim_buf_is_valid(buf) then return end
     s.base, s.base_lines, s.tick = base, nil, nil
     if s.reload then
       s.reload = false
@@ -369,23 +354,18 @@ end
 
 function M.setup()
   local cfg = config.get().git
-  if not cfg.enabled or not require("core.git").active then
-    return
-  end
+  if not cfg.enabled or not require("core.git").active then return end
   if vim.g.git_signs == nil then
     vim.g.git_signs = cfg.signs.enabled
   end
   set_hl()
 
   local group = util.augroup("gitsigns")
-  vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = set_hl })
+  util.on(group, "ColorScheme", set_hl)
 
-  vim.api.nvim_create_autocmd("BufEnter", {
-    group = group,
-    callback = function(ev)
-      attach(ev.buf)
-    end,
-  })
+  util.on(group, "BufEnter", function(ev)
+    attach(ev.buf)
+  end)
   vim.api.nvim_create_autocmd("BufFilePost", { -- renamed: a different file now
     group = group,
     callback = function(ev)
@@ -393,39 +373,27 @@ function M.setup()
       attach(ev.buf)
     end,
   })
-  vim.api.nvim_create_autocmd("BufWritePost", {
-    group = group,
-    callback = function(ev)
-      if state[ev.buf] then
-        load_base(ev.buf)
-      else
-        attach(ev.buf)
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
-    group = group,
-    callback = function(ev)
-      schedule_update(ev.buf)
-    end,
-  })
+  util.on(group, "BufWritePost", function(ev)
+    if state[ev.buf] then
+      load_base(ev.buf)
+    else
+      attach(ev.buf)
+    end
+  end)
+  util.on(group, { "TextChanged", "TextChangedI" }, function(ev)
+    schedule_update(ev.buf)
+  end)
   -- The index may have changed behind our back (git add / commit / checkout in a
   -- terminal or with :!): re-read the current buffer now, the others when entered.
-  vim.api.nvim_create_autocmd({ "FocusGained", "ShellCmdPost", "TermLeave", "TermClose" }, {
-    group = group,
-    callback = function()
-      for _, s in pairs(state) do
-        s.stale = true
-      end
-      attach(vim.api.nvim_get_current_buf())
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufUnload", {
-    group = group,
-    callback = function(ev)
-      detach(ev.buf)
-    end,
-  })
+  util.on(group, { "FocusGained", "ShellCmdPost", "TermLeave", "TermClose" }, function()
+    for _, s in pairs(state) do
+      s.stale = true
+    end
+    attach(vim.api.nvim_get_current_buf())
+  end)
+  util.on(group, "BufUnload", function(ev)
+    detach(ev.buf)
+  end)
 
   vim.api.nvim_create_user_command("GitSignsToggle", function()
     M.toggle()

@@ -1,10 +1,9 @@
--- Preview pane for the picker: shows a file (or plain text) in a floating window.
--- Knows nothing about sources; ui.lua hands it a target the source resolved.
+-- Preview pane for the picker: shows a file (or plain text) in a floating window. Knows nothing about sources;
+-- ui.lua hands it a target the source resolved.
 --
--- Files are read with libuv, never loaded as real buffers (no LSP attach, swap
--- files or autocmds for every file you merely browse). Each previewed file lives
--- in its own hidden scratch buffer, so going back to it is instant and its
--- treesitter tree is kept. The cache is per picker session and wiped on dispose().
+-- Files are read with libuv, never loaded as real buffers (no LSP attach, swap files or autocmds for files you
+-- merely browse). Each previewed file lives in its own hidden scratch buffer, so going back to it is instant and
+-- its treesitter tree is kept. The cache is per picker session and wiped on dispose().
 local config = require("core.config")
 local util = require("core.util")
 
@@ -25,6 +24,8 @@ local MAX_MARKED_LINES = 200
 ---@field bufnr? integer     buf: a loaded buffer, shown as it is now (unsaved edits included)
 ---@field lines? string[]    text: what to show
 ---@field title? string      text: border title (files and buffers use their name)
+---@field marks? table<integer, { hl: string, virt?: string, virt_hl?: string }> text: highlight of a whole line
+---  (1-based), and optional virtual text after it
 ---@field note? string       file/buf: short text added to the border title
 ---@field lnum? integer      file/buf: 1-based line to centre and mark
 ---@field col? integer       file/buf: 1-based byte column of the match on `lnum`
@@ -69,9 +70,7 @@ local regex_cache_size, REGEX_CACHE_MAX = 0, 200
 ---@return integer?
 local function match_end(buf, lnum, col, search)
   local pattern = search.pattern
-  if pattern == "" then
-    return nil
-  end
+  if pattern == "" then return nil end
   local icase = not pattern:find("%u") -- smartcase, like the search itself
   if search.fixed then
     local line = vim.api.nvim_buf_get_lines(buf, lnum - 1, lnum, false)[1] or ""
@@ -93,9 +92,7 @@ local function match_end(buf, lnum, col, search)
     regex_cache[key] = re
     regex_cache_size = regex_cache_size + 1
   end
-  if not re then
-    return nil
-  end
+  if not re then return nil end
   local ok, s, e = pcall(re.match_line, re, buf, lnum - 1, col - 1)
   if ok and s == 0 and e and e > s then
     return col + e -- 1-based column after the match: it spans col .. col + e - 1
@@ -127,18 +124,12 @@ end
 ---@return string? reason why there is nothing to show
 local function read_file(path, st, max_bytes)
   local fd = uv.fs_open(path, "r", 438)
-  if not fd then
-    return nil, "cannot open file"
-  end
+  if not fd then return nil, "cannot open file" end
   local want = math.min(st.size, max_bytes)
   local data = want > 0 and uv.fs_read(fd, want, 0) or ""
   uv.fs_close(fd)
-  if not data then
-    return nil, "cannot read file"
-  end
-  if data:find("\0", 1, true) then
-    return nil, "binary file"
-  end
+  if not data then return nil, "cannot read file" end
+  if data:find("\0", 1, true) then return nil, "binary file" end
 
   local bytes = #data
   local truncated = st.size > want
@@ -162,9 +153,7 @@ end
 ---@param bytes integer
 ---@param cfg table
 local function start_highlight(buf, ft, bytes, cfg)
-  if not ft or ft == "" or bytes > cfg.highlight_max_bytes then
-    return
-  end
+  if not ft or ft == "" or bytes > cfg.highlight_max_bytes then return end
   local ts = config.get().treesitter
   if ts.enabled and not vim.tbl_contains(ts.disable or {}, ft) then
     -- 'filetype' stays unset on purpose: setting it would run ftplugins and user
@@ -172,9 +161,7 @@ local function start_highlight(buf, ft, bytes, cfg)
     local lang = vim.treesitter.language.get_lang(ft)
     if lang then
       local has_parser, has_query = require("core.treesitter").available(lang)
-      if has_parser and has_query and pcall(vim.treesitter.start, buf, lang) then
-        return
-      end
+      if has_parser and has_query and pcall(vim.treesitter.start, buf, lang) then return end
     end
   end
   -- No usable parser: classic regex syntax, like the editor does. Setting only 'syntax'
@@ -246,14 +233,10 @@ function M.new(opts)
   ---@param text? string
   ---@param suffix? string
   local function set_title(text, suffix)
-    if not alive() then
-      return
-    end
+    if not alive() then return end
     -- Same title as already shown: nothing to redo (show_buf styles the window on a buffer change).
     local key = text and win_cfg.border ~= "none" and (text .. "\0" .. (suffix or "")) or false
-    if key == shown_title then
-      return
-    end
+    if key == shown_title then return end
     shown_title = key
     if not key then
       vim.api.nvim_win_set_config(win, win_cfg)
@@ -283,9 +266,7 @@ function M.new(opts)
           break
         end
       end
-      if not idx then
-        return
-      end
+      if not idx then return end
       local path = table.remove(lru, idx)
       local entry = files[path]
       files[path] = nil
@@ -321,9 +302,7 @@ function M.new(opts)
     local top, used = count + 1, 0
     while top > 1 do
       local rows = line_rows(top - 1)
-      if used + rows > height then
-        break
-      end
+      if used + rows > height then break end
       used = used + rows
       top = top - 1
     end
@@ -340,17 +319,13 @@ function M.new(opts)
     local top, used = lnum, 0
     while top > 1 do
       local rows = line_rows(top - 1)
-      if used + rows > above then
-        break
-      end
+      if used + rows > above then break end
       used = used + rows
       top = top - 1
     end
     -- Every line takes at least one row, so max_top >= count + 1 - height; when `lnum` is
     -- already above that, the window is full below it and max_top cannot lower `top`.
-    if lnum <= count + 1 - height then
-      return top
-    end
+    if lnum <= count + 1 - height then return top end
     return math.min(top, max_top(count, height))
   end
 
@@ -408,7 +383,7 @@ function M.new(opts)
     end)
   end
 
-  ---@param t { title?: string, lines?: string[] }
+  ---@param t { title?: string, lines?: string[], marks?: table }
   local function show_text(t)
     if not text_buf or not vim.api.nvim_buf_is_valid(text_buf) then
       text_buf = new_buf()
@@ -417,6 +392,17 @@ function M.new(opts)
     set_lines(text_buf, lines)
     show_buf(text_buf)
     mark_and_place(text_buf, {})
+    for lnum, m in pairs(t.marks or {}) do
+      vim.api.nvim_buf_set_extmark(text_buf, NS, lnum - 1, 0, {
+        end_row = lnum - 1,
+        end_col = #(lines[lnum] or ""),
+        hl_group = m.hl,
+        virt_text = m.virt and { { m.virt, m.virt_hl } } or nil,
+        virt_text_pos = "eol",
+        hl_mode = "combine",
+        priority = 100,
+      })
+    end
     set_title(t.title)
   end
 
@@ -431,9 +417,7 @@ function M.new(opts)
     local path = t.path
     local title = rel(path)
     local st = uv.fs_stat(path)
-    if not st then
-      return notice(title, "file not found")
-    end
+    if not st then return notice(title, "file not found") end
     if st.type ~= "file" then
       -- Opening a FIFO or device would block the editor, so only regular files are read.
       return notice(title, st.type == "directory" and "directory" or ("not a regular file (" .. st.type .. ")"))
@@ -446,9 +430,7 @@ function M.new(opts)
       truncated = entry.truncated
     else
       local data, reason = read_file(path, st, cfg.max_filesize)
-      if not data then
-        return notice(title, reason or "cannot preview")
-      end
+      if not data then return notice(title, reason or "cannot preview") end
       local fresh = not (entry and vim.api.nvim_buf_is_valid(entry.buf))
       local buf = fresh and new_buf() or entry.buf
       set_lines(buf, data.lines)
@@ -474,14 +456,10 @@ function M.new(opts)
   ---@param t core.picker.PreviewTarget
   local function show_buffer(t)
     local nr = t.bufnr
-    if not (nr and vim.api.nvim_buf_is_valid(nr)) then
-      return notice("buffer", "buffer no longer exists")
-    end
+    if not (nr and vim.api.nvim_buf_is_valid(nr)) then return notice("buffer", "buffer no longer exists") end
     local name = vim.api.nvim_buf_get_name(nr)
     if not vim.api.nvim_buf_is_loaded(nr) then
-      if name ~= "" then
-        return show_file(vim.tbl_extend("force", t, { kind = "file", path = name }))
-      end
+      if name ~= "" then return show_file(vim.tbl_extend("force", t, { kind = "file", path = name })) end
       return notice("[No Name]", "buffer is not loaded")
     end
 
@@ -534,9 +512,7 @@ function M.new(opts)
   --- Open, move or (with nil) close the window.
   ---@param c? table nvim_open_win config
   function self.set_layout(c)
-    if disposed then
-      return
-    end
+    if disposed then return end
     if not c then
       if alive() then
         pcall(vim.api.nvim_win_close, win, true)
@@ -563,12 +539,8 @@ function M.new(opts)
   --- Show `target`; nil empties the pane. Showing the target already on screen is free.
   ---@param target? core.picker.PreviewTarget
   function self.show(target)
-    if not alive() then
-      return
-    end
-    if not target then
-      return self.clear()
-    end
+    if not alive() then return end
+    if not target then return self.clear() end
     if target.kind == "file" and target.path then
       -- A file that is open in an editor buffer is shown from there: unsaved edits count.
       local nr = loaded_buf(target.path)
@@ -589,9 +561,7 @@ function M.new(opts)
         target.note or "",
         target.match_hl or "",
       }, "\0")
-      if sig == last_sig then
-        return
-      end
+      if sig == last_sig then return end
       last_sig = sig
       if target.kind == "buf" then
         show_buffer(target)
@@ -616,16 +586,12 @@ function M.new(opts)
   --- stops where the last line of the file reaches the bottom.
   ---@param lines integer
   function self.scroll(lines)
-    if not alive() or lines == 0 then
-      return
-    end
+    if not alive() or lines == 0 then return end
     vim.api.nvim_win_call(win, function()
       local limit = max_top(vim.api.nvim_buf_line_count(0), vim.api.nvim_win_get_height(0))
       local view = vim.fn.winsaveview()
       local top = math.min(math.max(view.topline + lines, 1), math.max(limit, 1))
-      if top == view.topline and view.skipcol == 0 then
-        return
-      end
+      if top == view.topline and view.skipcol == 0 then return end
       view.topline, view.lnum, view.col, view.curswant, view.skipcol = top, top, 0, 0, 0
       vim.fn.winrestview(view)
     end)
@@ -634,9 +600,7 @@ function M.new(opts)
   --- Half a window of screen rows (wrapped lines count for every row they take); dir > 0 goes down.
   ---@param dir integer
   function self.page(dir)
-    if not alive() then
-      return
-    end
+    if not alive() then return end
     local half = math.max(1, math.floor(vim.api.nvim_win_get_height(win) / 2))
     local count = vim.api.nvim_buf_line_count(vim.api.nvim_win_get_buf(win))
     local top = vim.fn.getwininfo(win)[1].topline
@@ -658,9 +622,7 @@ function M.new(opts)
   --- Scroll sideways; only meaningful without wrapping.
   ---@param cols integer > 0 goes right
   function self.scroll_cols(cols)
-    if not alive() or vim.wo[win].wrap or cols == 0 then
-      return
-    end
+    if not alive() or vim.wo[win].wrap or cols == 0 then return end
     vim.api.nvim_win_call(win, function()
       vim.cmd.normal({ args = { math.abs(cols) .. (cols > 0 and "zl" or "zh") }, bang = true })
     end)
@@ -671,9 +633,7 @@ function M.new(opts)
   ---@param col integer
   ---@return boolean
   function self.contains(row, col)
-    if not alive() then
-      return false
-    end
+    if not alive() then return false end
     -- Real screen position (the layout may be relative to a window, not the editor).
     local edge = util.border_edge(win_cfg.border)
     local pos = vim.api.nvim_win_get_position(win)
@@ -699,9 +659,7 @@ function M.new(opts)
 
   --- Close the window first, then free the buffers: wiping a buffer that is on screen closes its window.
   function self.dispose()
-    if disposed then
-      return
-    end
+    if disposed then return end
     disposed = true
     if alive() then
       pcall(vim.api.nvim_win_close, win, true)

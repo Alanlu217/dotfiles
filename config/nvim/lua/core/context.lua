@@ -2,9 +2,8 @@
 --
 --   require("core.context").at_cursor()   "string" | "comment" | nil (code, or unknown)
 --
--- Uses treesitter when it is highlighting the buffer, otherwise the regex syntax
--- groups. When neither can tell, the answer is nil: callers must treat "unknown"
--- as "code" only where being wrong is harmless.
+-- Uses treesitter when it is highlighting the buffer, else the regex syntax groups. When neither can tell the
+-- answer is nil: callers treat "unknown" as "code" only where being wrong is harmless.
 local M = {}
 
 ---@param a integer[]
@@ -44,9 +43,7 @@ end
 ---@return string[]
 local function syntax_names(row1, col1)
   local names = {}
-  if col1 < 1 then
-    return names
-  end
+  if col1 < 1 then return names end
   for _, id in ipairs(vim.fn.synstack(row1, col1)) do
     names[#names + 1] = vim.fn.synIDattr(id, "name")
   end
@@ -58,9 +55,7 @@ end
 ---@return boolean
 local function any(names, pattern)
   for _, name in ipairs(names) do
-    if name:find(pattern) then
-      return true
-    end
+    if name:find(pattern) then return true end
   end
   return false
 end
@@ -69,16 +64,10 @@ end
 ---@param col integer 0-based byte column of the cursor
 ---@return string?
 local function syntax_kind(row, col)
-  if vim.fn.exists("g:syntax_on") == 0 or vim.bo.syntax == "" then
-    return nil
-  end
+  if vim.fn.exists("g:syntax_on") == 0 or vim.bo.syntax == "" then return nil end
   local prev = syntax_names(row + 1, col) -- the character before the cursor
-  if any(prev, "[Cc]omment") then
-    return "comment"
-  end
-  if any(prev, "[Ss]tring") and any(syntax_names(row + 1, col + 1), "[Ss]tring") then
-    return "string"
-  end
+  if any(prev, "[Cc]omment") then return "comment" end
+  if any(prev, "[Ss]tring") and any(syntax_names(row + 1, col + 1), "[Ss]tring") then return "string" end
   return nil
 end
 
@@ -89,9 +78,7 @@ function M.at_cursor()
   local row, col = pos[1] - 1, pos[2]
   if vim.b[buf].ts_highlight then
     local ok, kind = pcall(ts_kind, buf, row, col)
-    if ok then
-      return kind
-    end
+    if ok then return kind end
   end
   local ok, kind = pcall(syntax_kind, row, col)
   return ok and kind or nil

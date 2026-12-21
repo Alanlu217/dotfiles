@@ -67,9 +67,7 @@ M.FLOAT_HL = { PickerNormal = "NormalFloat", PickerBorder = "FloatBorder", Picke
 function M.unique_label(seen, label, suffix)
   local n = (seen[label] or 0) + 1
   seen[label] = n
-  if n > 1 then
-    return suffix:format(label, n)
-  end
+  if n > 1 then return suffix:format(label, n) end
   return label
 end
 
@@ -109,6 +107,109 @@ function M.augroup(name)
   return vim.api.nvim_create_augroup("config_" .. name, { clear = true })
 end
 
+---@class core.Flag
+---@field global fun(): boolean
+---@field enabled fun(buf?: integer): boolean
+---@field set fun(value: boolean?, buf?: integer)
+---@field toggle fun(buf?: integer): boolean
+
+--- A switch kept in `vim.g[var]` with an override per buffer in `vim.b[buf][var]`; `default()` is
+--- the answer while neither is set, `on_change()` runs after every `set`. Buffer 0 is the current one.
+---@param var string
+---@param default fun(): boolean
+---@param on_change? fun()
+---@return core.Flag
+function M.flag(var, default, on_change)
+  local f = {}
+  local function resolve(buf)
+    return (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
+  end
+  function f.global()
+    local g = vim.g[var]
+    if g == nil then return default() end
+    return g ~= false
+  end
+  function f.enabled(buf)
+    local b = vim.b[resolve(buf)][var]
+    if b ~= nil then return b ~= false end
+    return f.global()
+  end
+  --- nil clears the override of `buf` (or the global value).
+  function f.set(value, buf)
+    if buf then
+      vim.b[resolve(buf)][var] = value
+    else
+      vim.g[var] = value
+    end
+    if on_change then
+      on_change()
+    end
+  end
+  --- Flip the value, globally or for `buf`; returns the new state.
+  function f.toggle(buf)
+    local value
+    if buf then
+      buf = resolve(buf)
+      value = not f.enabled(buf)
+    else
+      value = not f.global()
+    end
+    f.set(value, buf)
+    return value
+  end
+  return f
+end
+
+--- `:<name> [on|off|toggle|reset]`, with `!` for the current buffer only (`reset` needs it), for a
+--- flag. `toggle(buf)`, when given, replaces flipping and reporting (it reports itself).
+---@param name string
+---@param desc string
+---@param label string what the flag is called in messages
+---@param flag core.Flag
+---@param toggle? fun(buf?: integer)
+function M.toggle_command(name, desc, label, flag, toggle)
+  local err = M.notifier(name)
+  vim.api.nvim_create_user_command(name, function(o)
+    local arg = o.args
+    if arg ~= "" and arg ~= "on" and arg ~= "off" and arg ~= "toggle" and arg ~= "reset" then
+      return err("expected on, off, toggle or reset", vim.log.levels.ERROR)
+    end
+    if arg == "reset" and not o.bang then
+      return err(("reset clears a buffer override, use :%s! reset"):format(name), vim.log.levels.ERROR)
+    end
+    local buf = o.bang and vim.api.nvim_get_current_buf() or nil
+    if arg == "reset" then
+      flag.set(nil, buf)
+      return M.notify(("%s: buffer override cleared (%s)"):format(label, flag.enabled(buf) and "on" or "off"))
+    end
+    local value
+    if arg == "" or arg == "toggle" then
+      if toggle then return toggle(buf) end
+      value = flag.toggle(buf)
+    else
+      value = arg == "on"
+      flag.set(value, buf)
+    end
+    M.notify(("%s (%s): %s"):format(label, buf and "buffer" or "global", value and "on" or "off"))
+  end, {
+    nargs = "?",
+    bang = true,
+    complete = function()
+      return { "on", "off", "toggle", "reset" }
+    end,
+    desc = desc,
+  })
+end
+
+--- Autocmd in `group` running `fn`; `opts` adds pattern, once, buffer and so on.
+---@param group integer
+---@param events string|string[]
+---@param fn fun(ev: table): boolean?
+---@param opts? vim.api.keyset.create_autocmd
+function M.on(group, events, fn, opts)
+  vim.api.nvim_create_autocmd(events, vim.tbl_extend("force", { group = group, callback = fn }, opts or {}))
+end
+
 --- Recursive merge; lists and scalars from `over` replace those in `base`.
 ---@param base table
 ---@param over table
@@ -131,16 +232,10 @@ end
 ---@param value? string|string[]
 ---@return string|string[]
 function M.border(value)
-  if value ~= nil and value ~= "" then
-    return value
-  end
+  if value ~= nil and value ~= "" then return value end
   local wb = vim.o.winborder
-  if wb == "" then
-    return "none"
-  end
-  if wb:find(",", 1, true) then
-    return vim.split(wb, ",", { plain = true }) -- custom 8-character border
-  end
+  if wb == "" then return "none" end
+  if wb:find(",", 1, true) then return vim.split(wb, ",", { plain = true }) end -- custom 8-character border
   return wb
 end
 

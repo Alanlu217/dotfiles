@@ -1,15 +1,12 @@
--- Wrapper behind the `nvim` shim that core.terminal puts first on PATH.
--- Run as: nvim -l scripts/term_remote.lua <args...>
+-- Wrapper behind the `nvim` shim that core.terminal puts first on PATH. Run as: nvim -l scripts/term_remote.lua <args...>
 --
--- Inside a Neovim terminal ($NVIM is set) `nvim file` asks the parent Neovim
--- to open the file instead of starting a nested editor. Anything else (no
--- $NVIM, no file arguments, option flags, an unreachable server) runs the real
--- nvim unchanged, so the wrapper never makes plain `nvim` worse.
+-- Inside a Neovim terminal ($NVIM is set) `nvim file` asks the parent Neovim to open the file instead of nesting an
+-- editor. Anything else (no $NVIM, no file arguments, option flags, an unreachable server) runs the real nvim
+-- unchanged, so the wrapper never makes plain `nvim` worse.
 --
 --   nvim a.txt b.txt   open in the parent (first file shown, the rest listed)
 --   nvim +42 a.txt     ... and jump to line 42
---   nvim --wait a.txt  block until the buffer is closed (git commit messages
---                      and similar are detected and waited on automatically)
+--   nvim --wait a.txt  block until the buffer is closed (git commit messages and similar are waited on automatically)
 
 local uv = vim.uv or vim.loop
 local FOREVER = 2 ^ 31 - 1
@@ -35,9 +32,7 @@ local function passthrough()
 end
 
 local addr = vim.env.NVIM
-if not addr or addr == "" or #argv == 0 then
-  return passthrough()
-end
+if not addr or addr == "" or #argv == 0 then return passthrough() end
 
 local paths, line, wait = {}, nil, false
 for _, a in ipairs(argv) do
@@ -51,9 +46,7 @@ for _, a in ipairs(argv) do
     paths[#paths + 1] = vim.fn.fnamemodify(a, ":p")
   end
 end
-if #paths == 0 then
-  return passthrough()
-end
+if #paths == 0 then return passthrough() end
 
 -- Editors started by git (and friends) must block until the message is saved.
 local base = vim.fs.basename(paths[1])
@@ -62,9 +55,7 @@ if base:find("EDITMSG$") or base == "MERGE_MSG" or base == "SQUASH_MSG" or base 
 end
 
 local ok, chan = pcall(vim.fn.sockconnect, "pipe", addr, { rpc = true })
-if not ok or chan == 0 then
-  return passthrough()
-end
+if not ok or chan == 0 then return passthrough() end
 
 local sent, buf = pcall(
   vim.rpcrequest,
@@ -73,9 +64,7 @@ local sent, buf = pcall(
   'return require("core.terminal").edit(...)',
   { paths, { line = line, wait = wait } }
 )
-if not sent then
-  return passthrough() -- parent has no core.terminal (different config): fall back
-end
+if not sent then return passthrough() end -- parent has no core.terminal (different config): fall back
 
 if wait and type(buf) == "number" then
   vim.wait(FOREVER, function()

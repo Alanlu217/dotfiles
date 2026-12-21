@@ -1,14 +1,10 @@
--- Treesitter highlighting without nvim-treesitter: Neovim ships the runtime
--- (vim.treesitter) but not a parser installer, so this only *starts* highlighting
--- for filetypes whose parser and highlights query are already on 'runtimepath'.
--- Everything else keeps the regex syntax, so nothing is ever left unhighlighted.
+-- Treesitter highlighting without nvim-treesitter: Neovim ships vim.treesitter but no parser installer, so this
+-- only *starts* highlighting for filetypes whose parser and highlights query are already on 'runtimepath';
+-- everything else keeps the regex syntax. Neovim's own parsers (c, lua, vim, vimdoc, markdown, query) work out
+-- of the box. For others (rust, cpp, typst, ...) put a compiled parser and its queries on the runtimepath
+-- (stdpath("data")/site already is):
 --
--- Neovim's own parsers (c, lua, vim, vimdoc, markdown, query) work out of the box.
--- For other languages (rust, cpp, typst, ...) drop a compiled parser and its
--- queries somewhere on the runtimepath; stdpath("data")/site is already on it:
---
---   <data>/site/parser/rust.so
---   <data>/site/queries/rust/highlights.scm
+--   <data>/site/parser/rust.so   and   <data>/site/queries/rust/highlights.scm
 --
 -- (`:checkhealth core` lists what is found for config.treesitter.languages.)
 --
@@ -34,9 +30,7 @@ local MISSING_TTL = 10000 -- ms; a parser dropped in during the session is found
 ---@return boolean has_parser, boolean has_query
 function M.available(lang, fresh)
   local hit = missing[lang]
-  if hit and not fresh and vim.uv.now() - hit.at < MISSING_TTL then
-    return hit.parser, hit.query
-  end
+  if hit and not fresh and vim.uv.now() - hit.at < MISSING_TTL then return hit.parser, hit.query end
   local has_parser, has_query = false, false
   if pcall(vim.treesitter.language.inspect, lang) then
     local ok, query = pcall(vim.treesitter.query.get, lang, "highlights")
@@ -52,32 +46,20 @@ end
 function M.start(buf)
   buf = (buf == nil or buf == 0) and vim.api.nvim_get_current_buf() or buf
   local cfg = config.get().treesitter
-  if not cfg.enabled or not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then
-    return false
-  end
-  if vim.b[buf].ts_highlight then
-    return true -- already running, e.g. started by Neovim's own ftplugin
-  end
+  if not cfg.enabled or not vim.api.nvim_buf_is_valid(buf) or not vim.api.nvim_buf_is_loaded(buf) then return false end
+  if vim.b[buf].ts_highlight then return true end -- already running, e.g. started by Neovim's own ftplugin
 
   local ft = vim.bo[buf].filetype
-  if ft == "" or vim.bo[buf].buftype ~= "" or vim.tbl_contains(cfg.disable, ft) then
-    return false
-  end
-  if util.buf_bytes(buf) > cfg.max_bytes then
-    return false
-  end
+  if ft == "" or vim.bo[buf].buftype ~= "" or vim.tbl_contains(cfg.disable, ft) then return false end
+  if util.buf_bytes(buf) > cfg.max_bytes then return false end
 
   local lang = vim.treesitter.language.get_lang(ft)
-  if not lang then
-    return false
-  end
+  if not lang then return false end
   local has_parser, has_query = M.available(lang)
   if not (has_parser and has_query) then
     return false -- without a highlights query the tree would switch regex syntax off for nothing
   end
-  if not pcall(vim.treesitter.start, buf, lang) then
-    return false
-  end
+  if not pcall(vim.treesitter.start, buf, lang) then return false end
   -- Folds from the syntax tree, in the windows showing this buffer (all open: see
   -- 'foldlevelstart' in lua/user/options.lua). Left alone when folding was set by hand.
   if cfg.folding then
@@ -111,16 +93,11 @@ end
 
 function M.setup()
   local cfg = config.get().treesitter
-  if not cfg.enabled then
-    return
-  end
+  if not cfg.enabled then return end
 
-  vim.api.nvim_create_autocmd("FileType", {
-    group = util.augroup("treesitter"),
-    callback = function(ev)
-      M.start(ev.buf)
-    end,
-  })
+  util.on(util.augroup("treesitter"), "FileType", function(ev)
+    M.start(ev.buf)
+  end)
 
   -- :ReloadConfig runs setup() again with files already open.
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do

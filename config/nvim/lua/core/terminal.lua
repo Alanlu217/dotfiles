@@ -17,9 +17,7 @@ end
 ---@param buf integer
 ---@return boolean
 local function live(buf)
-  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "terminal" then
-    return false
-  end
+  if not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype ~= "terminal" then return false end
   local job = vim.b[buf].terminal_job_id
   return job ~= nil and vim.fn.jobwait({ job }, 0)[1] == -1
 end
@@ -44,9 +42,7 @@ end
 ---@param total integer
 ---@return integer
 local function size(value, total)
-  if value > 0 and value < 1 then
-    return math.max(1, math.floor(total * value))
-  end
+  if value > 0 and value < 1 then return math.max(1, math.floor(total * value)) end
   return math.max(1, math.floor(value))
 end
 
@@ -64,9 +60,7 @@ end
 function M.open(where)
   local cfg = config.get().terminal
   where = where or cfg.default
-  if where == "float" then
-    return M.toggle_float()
-  end
+  if where == "float" then return M.toggle_float() end
   -- From the file browser a new shell starts in the browsed directory.
   local dir = require("core.files").current_dir()
   if where == "right" then
@@ -110,13 +104,9 @@ local function edit_window(force_split)
 
   if not force_split then
     local prev = vim.fn.win_getid(vim.fn.winnr("#"))
-    if prev ~= 0 and vim.api.nvim_win_is_valid(prev) and plain_window(prev) then
-      return prev
-    end
+    if prev ~= 0 and vim.api.nvim_win_is_valid(prev) and plain_window(prev) then return prev end
     for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-      if plain_window(win) then
-        return win
-      end
+      if plain_window(win) then return win end
     end
   end
 
@@ -157,9 +147,7 @@ end
 --- calls this Neovim by absolute path, so it cannot recurse.
 local function install_shim()
   local script = vim.api.nvim_get_runtime_file("scripts/term_remote.lua", false)[1]
-  if not script then
-    return
-  end
+  if not script then return end
   local win = vim.fn.has("win32") == 1
   local dir = vim.fs.joinpath(vim.fn.stdpath("data"), "shims")
   vim.fn.mkdir(dir, "p")
@@ -193,9 +181,7 @@ local function install_shim()
   local cur = vim.env.PATH or ""
   local norm = vim.fs.normalize(dir)
   for entry in cur:gmatch("[^" .. sep .. "]+") do
-    if vim.fs.normalize(entry) == norm then
-      return
-    end
+    if vim.fs.normalize(entry) == norm then return end
   end
   vim.env.PATH = dir .. sep .. cur
 end
@@ -248,9 +234,7 @@ end
 --- window, the whole tab. Remove it so the handler below is the only one.
 local function remove_builtin_term_close()
   local ok, found = pcall(vim.api.nvim_get_autocmds, { event = "TermClose" })
-  if not ok then
-    return
-  end
+  if not ok then return end
   for _, ac in ipairs(found) do
     -- Match on the description only: the same group also holds the
     -- "[Process exited]" virtual-text autocmd, which we want to keep.
@@ -273,85 +257,65 @@ function M.setup()
     end
   end
 
-  vim.api.nvim_create_autocmd("TermOpen", {
-    group = group,
-    callback = function()
-      if cfg.hide_numbers then
-        vim.opt_local.number = false
-        vim.opt_local.relativenumber = false
-        vim.opt_local.signcolumn = "no"
-      end
-    end,
-  })
+  util.on(group, "TermOpen", function()
+    if cfg.hide_numbers then
+      vim.opt_local.number = false
+      vim.opt_local.relativenumber = false
+      vim.opt_local.signcolumn = "no"
+    end
+  end)
 
   if cfg.autoinsert then
-    vim.api.nvim_create_autocmd({ "TermOpen", "BufEnter", "WinEnter" }, {
-      group = group,
-      pattern = "term://*",
-      callback = function(ev)
-        if live(ev.buf) then
-          vim.cmd.startinsert()
-        end
-      end,
-    })
+    util.on(group, { "TermOpen", "BufEnter", "WinEnter" }, function(ev)
+      if live(ev.buf) then
+        vim.cmd.startinsert()
+      end
+    end, { pattern = "term://*" })
   end
 
-  vim.api.nvim_create_autocmd("TermClose", {
-    group = group,
-    callback = function(ev)
-      local status = vim.v.event.status
-
-      -- An exited terminal is still in Terminal mode, and Neovim closes it on
-      -- the next keypress (taking a lone window's tab with it). Drop to Normal
-      -- mode first so no keypress can race the cleanup below.
-      if #sole_windows(ev.buf) > 0 and vim.api.nvim_get_current_buf() == ev.buf then
-        vim.cmd.stopinsert()
-      end
-
-      if cfg.close_on_exit and status == 0 then
-        vim.schedule(function()
-          if not vim.api.nvim_buf_is_valid(ev.buf) then
-            return
-          end
-          -- Deleting the buffer closes its windows, so a window that is alone
-          -- in its tab gets an empty buffer first and the tab survives.
-          for _, win in ipairs(sole_windows(ev.buf)) do
-            vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
-          end
-          vim.api.nvim_buf_delete(ev.buf, { force = true })
-        end)
-      elseif status ~= 0 then
-        util.notify(("Terminal exited with status %d"):format(status), vim.log.levels.WARN)
-      end
-    end,
-  })
-
-  vim.api.nvim_create_autocmd("VimResized", {
-    group = group,
-    callback = function()
-      for _, float in pairs(floats) do
-        if float_valid(float) then
-          vim.api.nvim_win_set_config(float.win, float_config())
+  util.on(group, "TermClose", function(ev)
+    local status = vim.v.event.status
+    -- An exited terminal is still in Terminal mode, and Neovim closes it on
+    -- the next keypress (taking a lone window's tab with it). Drop to Normal
+    -- mode first so no keypress can race the cleanup below.
+    if #sole_windows(ev.buf) > 0 and vim.api.nvim_get_current_buf() == ev.buf then
+      vim.cmd.stopinsert()
+    end
+    if cfg.close_on_exit and status == 0 then
+      vim.schedule(function()
+        if not vim.api.nvim_buf_is_valid(ev.buf) then return end
+        -- Deleting the buffer closes its windows, so a window that is alone
+        -- in its tab gets an empty buffer first and the tab survives.
+        for _, win in ipairs(sole_windows(ev.buf)) do
+          vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
         end
+        vim.api.nvim_buf_delete(ev.buf, { force = true })
+      end)
+    elseif status ~= 0 then
+      util.notify(("Terminal exited with status %d"):format(status), vim.log.levels.WARN)
+    end
+  end)
+
+  util.on(group, "VimResized", function()
+    for _, float in pairs(floats) do
+      if float_valid(float) then
+        vim.api.nvim_win_set_config(float.win, float_config())
       end
-    end,
-  })
+    end
+  end)
 
   -- A closed tab takes its floating terminal with it: wipe the hidden buffer
   -- (which also stops its shell) instead of leaking it.
-  vim.api.nvim_create_autocmd("TabClosed", {
-    group = group,
-    callback = function()
-      for tab, float in pairs(floats) do
-        if not vim.api.nvim_tabpage_is_valid(tab) then
-          floats[tab] = nil
-          if float.buf and vim.api.nvim_buf_is_valid(float.buf) then
-            pcall(vim.api.nvim_buf_delete, float.buf, { force = true })
-          end
+  util.on(group, "TabClosed", function()
+    for tab, float in pairs(floats) do
+      if not vim.api.nvim_tabpage_is_valid(tab) then
+        floats[tab] = nil
+        if float.buf and vim.api.nvim_buf_is_valid(float.buf) then
+          pcall(vim.api.nvim_buf_delete, float.buf, { force = true })
         end
       end
-    end,
-  })
+    end
+  end)
 
   local placements = { "full", "bottom", "right", "float" }
   vim.api.nvim_create_user_command("Term", function(o)

@@ -1,28 +1,18 @@
--- Auto pairs, deliberately timid: when in doubt it inserts just the key you typed.
+-- Auto pairs, deliberately timid: when in doubt it inserts just the key you typed. A pair is made only if:
+--   * the next character is the end of the line, whitespace or in `autopairs.next_chars` (no stray closer in `|foo`);
+--   * the cursor is not in a string or comment (treesitter, else regex syntax);
+--   * the key is not escaped (`\(`) and the line has no unmatched closer for it yet (`foo)`);
+--   * quotes: the previous character is not a word character (`don't`) nor the same quote, and the quotes before
+--     the cursor on the line are even in number.
+-- A closer typed in front of one *we* inserted steps over it; any other closer is inserted as typed. <BS> inside
+-- a pair we made removes both. Our pairs are forgotten when Insert mode ends or the cursor leaves the line.
 --
--- A pair is only made when all of these hold:
---   * the character after the cursor is the end of the line, whitespace or one of
---     `autopairs.next_chars` (so `|foo` and `|"x"` never get a stray closer);
---   * the cursor is not in a string or a comment (treesitter, else regex syntax);
---   * the key is not escaped (`\(`), and the line has no unmatched closer for it yet
---     (typing the missing `(` of `foo)` adds nothing);
---   * quotes: the character before is not a word character (`don't`, `x'`), not the
---     same quote (`""` -> no third), and the quotes before the cursor on the line
---     are even in number (else this one is probably closing a string).
--- A closer typed in front of one *we* inserted steps over it; any other closer is
--- inserted as typed, so a pair never swallows what you meant. <BS> between a pair
--- we made removes both. Pairs we made are forgotten when Insert mode ends or the
--- cursor leaves the line.
+--   :Autopairs [on|off|toggle]      runtime switch (vim.b.autopairs = false per buffer)
 --
---   :Autopairs [on|off|toggle]     runtime switch (vim.b.autopairs = false per buffer)
+--   require("core.autopairs").keys()   { key, fn } to map in Insert mode ("open" | "close")
+--   require("core.autopairs").open(key) / .close(key) / .backspace()   keys to insert, for { expr = true }
+--                                      mappings (lua/user/keymaps.lua); they fall back to the key itself
 --
---   require("core.autopairs").keys()       { key, fn } to map in Insert mode ("open" | "close")
---   require("core.autopairs").open(key)    keys to insert for an opening or quote key
---   require("core.autopairs").close(key)   keys to insert for a closing bracket
---   require("core.autopairs").backspace()  keys for <BS>
---
--- The functions return keys for { expr = true } Insert mode mappings (see
--- lua/user/keymaps.lua) and fall back to the key itself on anything unexpected.
 -- Mechanism only; no keymaps are defined here.
 local config = require("core.config")
 local context = require("core.context")
@@ -65,13 +55,9 @@ end
 
 ---@return boolean
 local function active()
-  if not M.enabled or not cfg().enabled then
-    return false
-  end
+  if not M.enabled or not cfg().enabled then return false end
   local buf = vim.api.nvim_get_current_buf()
-  if vim.b[buf].autopairs == false then
-    return false
-  end
+  if vim.b[buf].autopairs == false then return false end
   local bo = vim.bo[buf]
   return bo.buftype == "" and bo.modifiable and not bo.readonly
 end
@@ -93,9 +79,7 @@ local pair_for = M.pair_for
 ---@return boolean
 function M.allowed_in(ft, key)
   local rule = cfg().filetypes[ft]
-  if rule == false then
-    return false
-  end
+  if rule == false then return false end
   return not (type(rule) == "table" and rule[key] == false)
 end
 
@@ -116,9 +100,7 @@ function M._mark()
   pcall(function()
     local s = snapshot()
     local closer = first_char(s.after)
-    if not closer then
-      return
-    end
+    if not closer then return end
     local buf = vim.api.nvim_get_current_buf()
     local id = vim.api.nvim_buf_set_extmark(buf, ns, s.row, s.col, {})
     marks[buf] = marks[buf] or {}
@@ -132,14 +114,10 @@ end
 ---@param closer string
 ---@return integer?
 local function mark_here(buf, s, closer)
-  if not marks[buf] or next(marks[buf]) == nil then
-    return nil
-  end
+  if not marks[buf] or next(marks[buf]) == nil then return nil end
   local found = vim.api.nvim_buf_get_extmarks(buf, ns, { s.row, s.col }, { s.row, s.col }, {})
   for _, m in ipairs(found) do
-    if marks[buf] and marks[buf][m[1]] == closer then
-      return m[1]
-    end
+    if marks[buf] and marks[buf][m[1]] == closer then return m[1] end
   end
   return nil
 end
@@ -180,9 +158,7 @@ end
 ---@param nxt? string the character after the cursor
 ---@return boolean
 local function next_allows(nxt)
-  if nxt == nil or nxt == "" or nxt:find("^%s") then
-    return true
-  end
+  if nxt == nil or nxt == "" or nxt:find("^%s") then return true end
   return cfg().next_chars:find(nxt, 1, true) ~= nil
 end
 
@@ -240,23 +216,15 @@ local function quote_keys(q, s, prev, nxt, ft)
       return RIGHT
     end
   end
-  if prev == q then
-    return q
-  end
+  if prev == q then return q end
   if is_word(prev) then
     -- Only a string prefix (f"..", b'..') may sit right before an opening quote.
     local pattern = cfg().string_prefixes[ft]
     local word = s.before:match("[%w_]+$")
-    if not (pattern and word and word:find("^" .. pattern .. "+$")) then
-      return q
-    end
+    if not (pattern and word and word:find("^" .. pattern .. "+$")) then return q end
   end
-  if quote_count(s.before, q) % 2 == 1 then
-    return q
-  end
-  if not next_allows(nxt) or context.at_cursor() then
-    return q
-  end
+  if quote_count(s.before, q) % 2 == 1 then return q end
+  if not next_allows(nxt) or context.at_cursor() then return q end
   return pair_keys(q, q)
 end
 
@@ -268,24 +236,14 @@ end
 function M.open(key)
   local ft = vim.bo.filetype
   local closer = pair_for(ft, key)
-  if not closer or not active() then
-    return key
-  end
+  if not closer or not active() then return key end
   local ok, keys = pcall(function()
-    if not allowed_in(ft, key) then
-      return key
-    end
+    if not allowed_in(ft, key) then return key end
     local s = snapshot()
     local prev, nxt = last_char(s.before), first_char(s.after)
-    if prev == "\\" then
-      return key
-    end
-    if key == closer then
-      return quote_keys(key, s, prev, nxt, ft)
-    end
-    if not next_allows(nxt) or unbalanced(s.line, key, closer) or context.at_cursor() then
-      return key
-    end
+    if prev == "\\" then return key end
+    if key == closer then return quote_keys(key, s, prev, nxt, ft) end
+    if not next_allows(nxt) or unbalanced(s.line, key, closer) or context.at_cursor() then return key end
     return pair_keys(key, closer)
   end)
   return ok and keys or key
@@ -295,9 +253,7 @@ end
 ---@param key string
 ---@return string
 function M.close(key)
-  if not active() then
-    return key
-  end
+  if not active() then return key end
   local ok, keys = pcall(function()
     local s = snapshot()
     if first_char(s.after) == key then
@@ -316,9 +272,7 @@ end
 --- <BS> between a pair we made deletes both halves.
 ---@return string
 function M.backspace()
-  if not active() then
-    return "<BS>"
-  end
+  if not active() then return "<BS>" end
   local ok, keys = pcall(function()
     local s = snapshot()
     local prev, nxt = last_char(s.before), first_char(s.after)
@@ -359,28 +313,17 @@ function M.keys()
 end
 
 function M.setup()
-  if not cfg().enabled then
-    return
-  end
+  if not cfg().enabled then return end
   local group = util.augroup("autopairs")
-  vim.api.nvim_create_autocmd("InsertLeave", {
-    group = group,
-    callback = function(ev)
-      clear(ev.buf)
-    end,
-  })
-  vim.api.nvim_create_autocmd("CursorMovedI", {
-    group = group,
-    callback = function(ev)
-      prune(ev.buf)
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufDelete", {
-    group = group,
-    callback = function(ev)
-      marks[ev.buf] = nil
-    end,
-  })
+  util.on(group, "InsertLeave", function(ev)
+    clear(ev.buf)
+  end)
+  util.on(group, "CursorMovedI", function(ev)
+    prune(ev.buf)
+  end)
+  util.on(group, "BufDelete", function(ev)
+    marks[ev.buf] = nil
+  end)
 
   vim.api.nvim_create_user_command("Autopairs", function(o)
     local arg = o.args

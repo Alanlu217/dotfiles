@@ -1,15 +1,11 @@
--- Live grep: the prompt is the search pattern and the list is the matching
--- lines of every file under the root, searched again by ripgrep on each keystroke
--- (the previous search is killed as soon as the query changes).
+-- Live grep: the prompt is the search pattern and the list the matching lines of every file under the root,
+-- searched again by ripgrep on each keystroke (the previous search is killed when the query changes).
 --
--- Files are chosen by rg itself: it honours .gitignore (inside a repository), skips
--- binary and over-sized files, and uses the same hidden/ignore settings as the file
--- picker. Query syntax: rg's regex with smart case. A leading ' searches the rest as
--- plain text. A pattern that is not valid regex yet (e.g. "foo(" while typing) is
--- searched as plain text too.
+-- rg chooses the files: it honours .gitignore (inside a repository), skips binary and over-sized files, and uses
+-- the same hidden/ignore settings as the file picker. Query: rg's regex with smart case. A leading ' searches the
+-- rest as plain text, and so does a pattern that is not valid regex yet (e.g. "foo(" while typing).
 --
--- Items are "path:line:col: text"; the picker hands the chosen one back to
--- on_select, which jumps to it.
+-- Items are "path:line:col: text"; the chosen one goes to on_select, which jumps to it.
 local config = require("core.config")
 local matcher = require("core.picker.matcher")
 local ui = require("core.picker.ui")
@@ -29,9 +25,7 @@ end
 ---@return string? path, integer? line, integer? col
 local function parse_label(item)
   local path, line, col = item:match("^(.-):(%d+):(%d+): ")
-  if not path then
-    return nil
-  end
+  if not path then return nil end
   return path, tonumber(line), tonumber(col)
 end
 
@@ -40,9 +34,7 @@ end
 ---@param always_fixed boolean
 ---@return string pattern, boolean fixed
 local function parse_query(query, always_fixed)
-  if query:sub(1, 1) == "'" then
-    return query:sub(2), true
-  end
+  if query:sub(1, 1) == "'" then return query:sub(2), true end
   return query, always_fixed
 end
 
@@ -51,9 +43,7 @@ end
 ---@param max integer
 ---@return string
 local function clip(text, max)
-  if #text <= max then
-    return text
-  end
+  if #text <= max then return text end
   local start = max + vim.str_utf_start(text, max) -- first byte of the character holding byte `max`
   local cut = (vim.str_utf_end(text, max) == 0) and max or (start - 1)
   return text:sub(1, cut)
@@ -65,14 +55,10 @@ end
 ---@return table?
 local function parse_hit(line, max_text)
   local nul = line:find("\0", 1, true)
-  if not nul then
-    return nil
-  end
+  if not nul then return nil end
   local path = line:sub(1, nul - 1):gsub("^%./", "")
   local lnum, col, text = line:sub(nul + 1):match("^(%d+):(%d+):(.*)$")
-  if not lnum then
-    return nil
-  end
+  if not lnum then return nil end
   text = vim.trim((text:gsub("%c", " ")))
   return { path = path, line = tonumber(lnum), col = tonumber(col), text = clip(text, max_text) }
 end
@@ -172,9 +158,7 @@ local function new_matcher(root, cfg)
       if running == mine then
         running = nil
       end
-      if cancelled then
-        return done({}, false, "cancelled")
-      end
+      if cancelled then return done({}, false, "cancelled") end
       local hits, more = {}, false
       for line in table.concat(chunks):gmatch("[^\n]+") do
         local hit = parse_hit(line, gcfg.max_text)
@@ -192,9 +176,7 @@ local function new_matcher(root, cfg)
       end
       done(hits, more, "ok") -- code 1 = no match
     end))
-    if not ok then
-      return done({}, false, "failed", tostring(obj))
-    end
+    if not ok then return done({}, false, "failed", tostring(obj)) end
     proc = obj
     mine.cancel = function()
       cancelled = true
@@ -259,9 +241,7 @@ function M.open(opts)
     matcher = m,
     preview = function(item, query)
       local path, line, col = parse_label(item)
-      if not path then
-        return nil
-      end
+      if not path then return nil end
       local target = { kind = "file", path = vim.fs.joinpath(root, path), lnum = line, col = col }
       -- The whole line is always marked; the match itself too when the query says how long it is.
       local pattern, fixed = parse_query(query, not cfg.grep.regex)
@@ -274,9 +254,7 @@ function M.open(opts)
     end,
     on_select = function(item, action)
       local path, line, col = parse_label(item)
-      if not path then
-        return
-      end
+      if not path then return end
       util.open_file(vim.fs.joinpath(root, path), action)
       local lnum = math.max(1, math.min(line, vim.api.nvim_buf_line_count(0)))
       pcall(vim.api.nvim_win_set_cursor, 0, { lnum, math.max(0, col - 1) })

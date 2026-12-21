@@ -40,39 +40,28 @@ end
 
 function M.setup()
   local cfg = config.get().signature
-  if not (cfg.enabled and cfg.auto) then
-    return
-  end
+  if not (cfg.enabled and cfg.auto) then return end
   local group = util.augroup("signature")
   -- Servers coming and going change the set. LspDetach fires before the client is gone from
   -- get_clients(), so it is dropped again once that has happened.
-  vim.api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
-    group = group,
-    callback = function(ev)
+  util.on(group, { "LspAttach", "LspDetach" }, function(ev)
+    cache[ev.buf] = nil
+    vim.schedule(function()
       cache[ev.buf] = nil
+    end)
+  end)
+  util.on(group, "BufWipeout", function(ev)
+    cache[ev.buf] = nil
+  end)
+  util.on(group, "InsertCharPre", function(ev)
+    if cached_triggers(ev.buf)[vim.v.char] then
       vim.schedule(function()
-        cache[ev.buf] = nil
+        if vim.api.nvim_get_mode().mode:sub(1, 1) == "i" then
+          vim.lsp.buf.signature_help({ focusable = false, silent = true })
+        end
       end)
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufWipeout", {
-    group = group,
-    callback = function(ev)
-      cache[ev.buf] = nil
-    end,
-  })
-  vim.api.nvim_create_autocmd("InsertCharPre", {
-    group = group,
-    callback = function(ev)
-      if cached_triggers(ev.buf)[vim.v.char] then
-        vim.schedule(function()
-          if vim.api.nvim_get_mode().mode:sub(1, 1) == "i" then
-            vim.lsp.buf.signature_help({ focusable = false, silent = true })
-          end
-        end)
-      end
-    end,
-  })
+    end
+  end)
 end
 
 return M

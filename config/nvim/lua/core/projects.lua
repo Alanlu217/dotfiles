@@ -1,16 +1,13 @@
--- Saved directories ("projects") and switching between them.
---
--- Switching is a plain :cd / :tcd / :lcd, so the scope is Neovim's own: a window
--- directory beats a tab directory, which beats the global one. The file picker
--- and new terminals follow whichever applies. Only directories are stored (no
--- buffers or layouts); keys live in lua/user/keymaps.lua.
+-- Saved directories ("projects") and switching between them. Switching is a plain :cd / :tcd / :lcd, so the scope
+-- is Neovim's own (window beats tab beats global); the file picker and new terminals follow whichever applies.
+-- Only directories are stored (no buffers or layouts); keys live in lua/user/keymaps.lua.
 --
 --   :Project [global|tab|window]   pick a project and switch to it
 --   :ProjectAdd [path]             save a directory (default: the current one)
 --   :ProjectRemove / :ProjectRename / :ProjectPrune
 --
--- In the project picker <CR> uses the scope you asked for, <C-t> opens the
--- project in a new tab (:tcd) and <C-s> / <C-v> in a new split (:lcd).
+-- In the project picker <CR> uses the scope you asked for, <C-t> opens the project in a new tab (:tcd) and
+-- <C-s> / <C-v> in a new split (:lcd).
 local config = require("core.config")
 local util = require("core.util")
 
@@ -40,21 +37,15 @@ end
 
 ---@return core.Project[]
 local function load()
-  if cache then
-    return cache
-  end
+  if cache then return cache end
   cache = {}
 
   local file = cfg().file
   local f = io.open(file, "r")
-  if not f then
-    return cache
-  end
+  if not f then return cache end
   local text = f:read("*a")
   f:close()
-  if text:match("^%s*$") then
-    return cache
-  end
+  if text:match("^%s*$") then return cache end
 
   local ok, data = pcall(vim.json.decode, text)
   if not ok or type(data) ~= "table" then
@@ -97,9 +88,7 @@ function M.list()
   local list = vim.list_slice(load(), 1)
   table.sort(list, function(a, b)
     local ua, ub = a.used or 0, b.used or 0
-    if ua ~= ub then
-      return ua > ub
-    end
+    if ua ~= ub then return ua > ub end
     return a.name:lower() < b.name:lower()
   end)
   return list
@@ -109,9 +98,7 @@ end
 ---@return core.Project?
 local function find(path)
   for _, p in ipairs(load()) do
-    if p.path == path then
-      return p
-    end
+    if p.path == path then return p end
   end
 end
 
@@ -257,9 +244,7 @@ function M.rename()
   choose("Rename project", function(p)
     vim.ui.input({ prompt = "Project name: ", default = p.name }, function(name)
       name = name and vim.trim(name)
-      if not name or name == "" or name == p.name then
-        return
-      end
+      if not name or name == "" or name == p.name then return end
       p.name = name
       save()
     end)

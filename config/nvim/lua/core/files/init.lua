@@ -1,15 +1,13 @@
--- Editable file browser (oil.nvim style). One buffer per directory, one entry per line;
--- edit the text, then :w to apply: rename = edit a name, delete = delete the line,
--- create = new line (trailing "/" for a directory), copy = yank + paste a line,
--- move = delete here and paste in another browser buffer. Everything is planned,
+-- Editable file browser (oil.nvim style): one buffer per directory, one entry per line. Edit the text, then :w to
+-- apply: rename = edit a name, delete = delete the line, create = new line (trailing "/" for a directory),
+-- copy = yank + paste a line, move = delete here and paste in another browser buffer. Everything is planned,
 -- shown and confirmed before anything touches the disk (see core.files.plan).
 --
---   :Files [dir]      open the browser (default: the current file's directory)
+--   :Files [dir]   open the browser (default: the current file's directory)
 --
--- Keys inside the browser live in config.files.keys; the global ones (<leader>e /
--- <leader>E) are in lua/user/keymaps.lua. The usual <leader> keys work from here on the
--- browsed directory: <leader>f / <leader>g (picker), <leader>x / <leader>X (terminal), <leader>oa. A live preview of the entry under the cursor
--- floats on the right (it reuses the picker's previewer).
+-- Keys inside the browser live in config.files.keys; the global ones (<leader>e / <leader>E) are in
+-- lua/user/keymaps.lua. From here <leader>f / <leader>g (picker), <leader>x / <leader>X (terminal) and <leader>oa
+-- use the browsed directory. A live preview of the entry under the cursor floats on the right (the picker's previewer).
 local config = require("core.config")
 local fs = require("core.files.fs")
 local plan = require("core.files.plan")
@@ -73,9 +71,7 @@ end
 ---@return integer?
 local function find_line(buf, name)
   for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
-    if line_name(line) == name then
-      return i
-    end
+    if line_name(line) == name then return i end
   end
 end
 
@@ -84,9 +80,7 @@ end
 ---@param cursor? string entry to put the cursor on in windows showing the buffer
 local function render(buf, cursor)
   local st = bufs[buf]
-  if not st then
-    return
-  end
+  if not st then return end
   local list, err = fs.list(st.dir, hidden)
   if not list then
     notify(("cannot read %s: %s"):format(st.dir, err), vim.log.levels.ERROR)
@@ -171,9 +165,7 @@ end
 ---@param buf integer
 function M.colorize(buf)
   vim.api.nvim_buf_clear_namespace(buf, NS, 0, -1)
-  if not cfg().colors then
-    return
-  end
+  if not cfg().colors then return end
   for i, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
     local id, name = plan.parse(line)
     if name ~= "" then
@@ -211,9 +203,7 @@ function M.diff_marks()
       list[#list + 1] = buf
     end
   end
-  if not cfg().diff_numbers then
-    return
-  end
+  if not cfg().diff_numbers then return end
   table.sort(list)
 
   -- Where every id appears: in buffer order, then line order (the order plan.build uses).
@@ -328,9 +318,7 @@ end
 local function preview_layout(win)
   local pcfg = preview_cfg()
   local width, height = vim.api.nvim_win_get_width(win), vim.api.nvim_win_get_height(win)
-  if pcfg.enabled == false or preview_off or width < pcfg.min_columns then
-    return nil
-  end
+  if pcfg.enabled == false or preview_off or width < pcfg.min_columns then return nil end
   local border = util.border(pcfg.border)
   local edge = util.border_edge(border)
   local outer = math.max(20, math.floor(width * pcfg.width))
@@ -351,19 +339,28 @@ end
 ---@return core.picker.PreviewTarget
 local function target_for(e)
   if e.type == "directory" then
-    local list = fs.list(e.path, hidden, true) or {}
-    local lines = {}
+    local colors = cfg().colors
+    -- Kinds (executable bit, link targets) cost a stat per entry; only fetched when they are drawn.
+    local list = fs.list(e.path, hidden, not colors) or {}
+    local lines, marks = {}, {}
     for i, item in ipairs(list) do
       if i > 500 then
         lines[#lines + 1] = "..."
         break
       end
       lines[#lines + 1] = item.name .. (item.type == "directory" and "/" or "")
+      if colors then
+        marks[#lines] = {
+          hl = KIND_HL[item.kind] or "FilesFile",
+          virt = item.target and (" -> " .. item.target) or nil,
+          virt_hl = "FilesTarget",
+        }
+      end
     end
     if #lines == 0 then
       lines = { "(empty)" }
     end
-    return { kind = "text", title = vim.fn.fnamemodify(e.path, ":~") .. "/", lines = lines }
+    return { kind = "text", title = vim.fn.fnamemodify(e.path, ":~") .. "/", lines = lines, marks = marks }
   end
   return { kind = "file", path = e.path }
 end
@@ -372,15 +369,11 @@ end
 ---@param now? boolean skip the debounce
 function update_preview(win, now)
   local st = wins[win]
-  if not st or not st.pv then
-    return
-  end
+  if not st or not st.pv then return end
   st.gen = st.gen + 1
   local gen = st.gen
   local function run()
-    if wins[win] ~= st or st.gen ~= gen or not st.pv or not vim.api.nvim_win_is_valid(win) then
-      return
-    end
+    if wins[win] ~= st or st.gen ~= gen or not st.pv or not vim.api.nvim_win_is_valid(win) then return end
     local e = entry_under_cursor(win)
     st.pv.show(e and target_for(e) or nil)
   end
@@ -395,9 +388,7 @@ end
 ---@param win integer
 local function sync_preview(win)
   local st = wins[win]
-  if not st then
-    return
-  end
+  if not st then return end
   local layout = preview_layout(win)
   if not layout then
     if st.pv then
@@ -455,9 +446,7 @@ end
 ---@param win integer
 local function detach(win)
   local st = wins[win]
-  if not st then
-    return
-  end
+  if not st then return end
   wins[win] = nil
   if st.timer then
     st.timer:stop()
@@ -545,9 +534,7 @@ function M.save()
       lines[#lines + 1] = ("... and %d more"):format(extra)
     end
     local choice = vim.fn.confirm(table.concat(lines, "\n"), "&Apply\n&Cancel", 2, "Question")
-    if choice ~= 1 then
-      return
-    end
+    if choice ~= 1 then return end
   end
 
   local done, run_err = plan.execute(p, { on_move = follow_move, on_delete = drop_deleted })
@@ -721,9 +708,7 @@ end
 ---@return integer
 local function get_buf(dir)
   for buf, st in pairs(bufs) do
-    if st.dir == dir and vim.api.nvim_buf_is_valid(buf) then
-      return buf
-    end
+    if st.dir == dir and vim.api.nvim_buf_is_valid(buf) then return buf end
   end
   local buf = vim.api.nvim_create_buf(false, false)
   bufs[buf] = { dir = dir, ids = {} }
@@ -789,9 +774,7 @@ end
 --- Browse the directory of the current file (cursor on the file); in a browser, reopen it.
 function M.here()
   local st = bufs[vim.api.nvim_get_current_buf()]
-  if st then
-    return M.open(st.dir)
-  end
+  if st then return M.open(st.dir) end
   local name = vim.api.nvim_buf_get_name(0)
   if vim.bo.buftype == "" and name ~= "" then
     return M.open(vim.fs.dirname(name), { cursor = vim.fs.basename(name) })
@@ -814,107 +797,69 @@ function M.setup()
   if cfg().hijack_netrw then
     vim.g.loaded_netrw = 1
     vim.g.loaded_netrwPlugin = 1
-    vim.api.nvim_create_autocmd("BufEnter", {
-      group = group,
-      desc = "Browse directories with the file browser",
-      callback = function(a)
-        if is_dir_buffer(a.buf) then
-          vim.schedule(function()
-            if vim.api.nvim_buf_is_valid(a.buf) and vim.api.nvim_get_current_buf() == a.buf then
-              M.open(vim.api.nvim_buf_get_name(a.buf))
-            end
-          end)
-        end
-      end,
-    })
+    util.on(group, "BufEnter", function(a)
+      if is_dir_buffer(a.buf) then
+        vim.schedule(function()
+          if vim.api.nvim_buf_is_valid(a.buf) and vim.api.nvim_get_current_buf() == a.buf then
+            M.open(vim.api.nvim_buf_get_name(a.buf))
+          end
+        end)
+      end
+    end, { desc = "Browse directories with the file browser" })
   end
 
-  vim.api.nvim_create_autocmd("BufWriteCmd", {
-    group = group,
-    pattern = SCHEME .. "*",
-    callback = function()
-      M.save()
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufReadCmd", {
-    group = group,
-    pattern = SCHEME .. "*",
-    callback = function(a)
-      render(a.buf) -- :e! discards the edits
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufWinEnter", {
-    group = group,
-    callback = function(a)
-      if bufs[a.buf] then
-        attach(vim.api.nvim_get_current_win())
+  util.on(group, "BufWriteCmd", function()
+    M.save()
+  end, { pattern = SCHEME .. "*" })
+  util.on(group, "BufReadCmd", function(a)
+    render(a.buf) -- :e! discards the edits
+  end, { pattern = SCHEME .. "*" })
+  util.on(group, "BufWinEnter", function(a)
+    if bufs[a.buf] then
+      attach(vim.api.nvim_get_current_win())
+    end
+  end)
+  util.on(group, "BufWinLeave", function(a)
+    if bufs[a.buf] then
+      detach(vim.api.nvim_get_current_win())
+    end
+  end)
+  util.on(group, "WinClosed", function(a)
+    detach(tonumber(a.match))
+  end)
+  util.on(group, "CursorMoved", function(a)
+    if bufs[a.buf] then
+      update_preview(vim.api.nvim_get_current_win())
+    end
+  end)
+  util.on(group, { "VimResized", "WinResized" }, function()
+    for win in pairs(wins) do
+      if vim.api.nvim_win_is_valid(win) then
+        sync_preview(win)
       end
-    end,
-  })
-  vim.api.nvim_create_autocmd("BufWinLeave", {
-    group = group,
-    callback = function(a)
-      if bufs[a.buf] then
-        detach(vim.api.nvim_get_current_win())
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd("WinClosed", {
-    group = group,
-    callback = function(a)
-      detach(tonumber(a.match))
-    end,
-  })
-  vim.api.nvim_create_autocmd("CursorMoved", {
-    group = group,
-    callback = function(a)
-      if bufs[a.buf] then
-        update_preview(vim.api.nvim_get_current_win())
-      end
-    end,
-  })
-  vim.api.nvim_create_autocmd({ "VimResized", "WinResized" }, {
-    group = group,
-    callback = function()
-      for win in pairs(wins) do
-        if vim.api.nvim_win_is_valid(win) then
-          sync_preview(win)
+    end
+  end)
+  util.on(group, { "TextChanged", "TextChangedI" }, function(a)
+    if not bufs[a.buf] then return end
+    -- Redone once typing pauses; every keystroke would rebuild all marks of the buffer.
+    stale[a.buf] = true
+    refresh_timer = util.debounce(refresh_timer, 30, function()
+      local list = stale
+      stale = {}
+      for buf in pairs(list) do
+        if bufs[buf] and vim.api.nvim_buf_is_valid(buf) then
+          M.colorize(buf)
         end
       end
-    end,
-  })
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
-    group = group,
-    callback = function(a)
-      if not bufs[a.buf] then
-        return
-      end
-      -- Redone once typing pauses; every keystroke would rebuild all marks of the buffer.
-      stale[a.buf] = true
-      refresh_timer = util.debounce(refresh_timer, 30, function()
-        local list = stale
-        stale = {}
-        for buf in pairs(list) do
-          if bufs[buf] and vim.api.nvim_buf_is_valid(buf) then
-            M.colorize(buf)
-          end
-        end
-        M.diff_marks()
-      end)
-    end,
-  })
-  vim.api.nvim_create_autocmd("ColorScheme", {
-    group = group,
-    callback = define_highlights,
-  })
-  vim.api.nvim_create_autocmd("DirChanged", {
-    group = group,
-    callback = function()
-      for win in pairs(wins) do
-        refresh_winbar(win)
-      end
-    end,
-  })
+      M.diff_marks()
+    end)
+  end)
+  util.on(group, "ColorScheme", define_highlights)
+  util.on(group, "DirChanged", function()
+    for win in pairs(wins) do
+      refresh_winbar(win)
+    end
+  end)
 
   vim.api.nvim_create_user_command("Files", function(o)
     if o.args ~= "" then

@@ -15,9 +15,7 @@ local function browse_actions(resolve)
       keys = config.get().picker.keys.browse or {},
       fn = function(ctl)
         local item = ctl.selected()
-        if not item then
-          return
-        end
+        if not item then return end
         local path = resolve(item)
         ctl.close()
         vim.schedule(function()

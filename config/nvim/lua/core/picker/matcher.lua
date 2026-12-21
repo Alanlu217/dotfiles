@@ -1,9 +1,7 @@
--- A matcher ranks a fixed set of strings against a query, asynchronously.
--- Ranking is vim.fn.matchfuzzypos run in slices, so typing never blocks; file lists
--- come from `rg --files` (a Lua directory walk when rg is missing).
--- Matchers are created immediately and become usable later: while `loading`
--- is true, count() is 0 and filter() yields nothing; subscribers are notified
--- once loading finishes.
+-- A matcher ranks a fixed set of strings against a query, asynchronously: vim.fn.matchfuzzypos run in slices so
+-- typing never blocks; file lists come from `rg --files` (a Lua directory walk when rg is missing). Matchers are
+-- created at once and become usable later: while `loading` is true, count() is 0 and filter() yields nothing;
+-- subscribers are notified when loading finishes.
 local util = require("core.util")
 
 local M = {}
@@ -39,9 +37,7 @@ local function new()
     listeners = {}
   end
   m.finish = function()
-    if m.disposed then
-      return
-    end
+    if m.disposed then return end
     m.loading = false
     for _, fn in ipairs(listeners) do
       fn()
@@ -104,9 +100,7 @@ local function use_list(m, items, truncated)
         return
       end
       table.sort(found, function(a, b)
-        if a[2] ~= b[2] then
-          return a[2] > b[2]
-        end
+        if a[2] ~= b[2] then return a[2] > b[2] end
         return a[3] < b[3]
       end)
       local matches = {}
@@ -131,9 +125,7 @@ local function resolve_kind(full, kind)
   end
   if kind == nil then
     local st = vim.uv.fs_lstat(full)
-    if not st then
-      return nil
-    end
+    if not st then return nil end
     return st.type == "link" and resolve_kind(full, "link") or st.type
   end
   return kind
@@ -152,9 +144,7 @@ local function lua_scan(m, root, opts, done)
   local items, stack, truncated = {}, { "" }, false
 
   local function step()
-    if m.disposed then
-      return
-    end
+    if m.disposed then return end
     local deadline = vim.uv.hrtime() + 8e6
     while #stack > 0 and not truncated and vim.uv.hrtime() < deadline do
       local rel = table.remove(stack)
@@ -162,9 +152,7 @@ local function lua_scan(m, root, opts, done)
       local req = vim.uv.fs_scandir(dir)
       while req do
         local name, kind = vim.uv.fs_scandir_next(req)
-        if not name then
-          break
-        end
+        if not name then break end
         if not ignore[name] and (opts.hidden or name:sub(1, 1) ~= ".") then
           local path = rel == "" and name or (rel .. "/" .. name)
           kind = resolve_kind(root .. "/" .. path, kind)
@@ -197,9 +185,7 @@ end
 function M.from_list(items)
   local m = new()
   vim.schedule(function()
-    if m.disposed then
-      return
-    end
+    if m.disposed then return end
     use_list(m, items)
     m.finish()
   end)
@@ -231,9 +217,7 @@ function M.from_scan(root, opts)
 
   local function fallback()
     lua_scan(m, root, opts, function(items, truncated)
-      if m.disposed then
-        return
-      end
+      if m.disposed then return end
       use_list(m, items, truncated)
       m.finish()
     end)
@@ -257,14 +241,10 @@ function M.from_scan(root, opts)
       end
     end,
   }, vim.schedule_wrap(function(res)
-    if m.disposed then
-      return
-    end
+    if m.disposed then return end
     -- rg exits 1 when it found no files, 2 on errors (it still prints what it could read).
     local out = table.concat(chunks)
-    if res.code ~= 0 and res.code ~= 1 and out == "" then
-      return fallback()
-    end
+    if res.code ~= 0 and res.code ~= 1 and out == "" then return fallback() end
     local items = vim.split(out, "\0", { plain = true, trimempty = true })
     local truncated = #items > opts.max_files
     if truncated then
